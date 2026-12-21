@@ -112,7 +112,7 @@ A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It ear
 
 **Two corrections it forced:**
 - **Output delay range.** Input delay is 0–85 ms (raw 00–40), but **mix/main/group/matrix delay is 0–170 ms (raw 00–7F)**. Fixed: the delay Time param now carries a `wide` override and `secDelay` widens the range for output kinds. Input/stereo/FX-ret unchanged. Not desk-checked on an output yet.
-- **PEQ gain range (OPEN).** The doc says raw 00–7F = **−12…+12 dB** (0 dB = 0x40); the code uses **±15** (marked verified by the Mac session). The Qu desk PEQ is ±15 in hardware, so the doc may be simplified. **To resolve:** set a PEQ band's gain to max in the app and read what Qu-Pad shows (a mixer write — ask first). Until then the code keeps ±15.
+- **PEQ gain range — RESOLVED ±15 (2026-12-21).** The doc says raw 00–7F = −12…+12 dB, but a desk test settled it: Input 3 HM-band gain written to 0x7F read as **+15.0 dB** in Qu-Pad (restored to 0x40 = 0 dB after). So raw 00–7F = **−15…+15 dB**, 0x40 = 0 dB; the doc's ±12 is simplified. The code's ±15 is correct — no change needed.
 - **VX note:** the doc shows processing *value* messages using VX 07 and only the In/Out switches using VX 00. The app sends VX 00 for all and it works on the desk, so the mixer evidently ignores VX for non-indexed params.
 
 ## Firmware analysis (2026-12-21)
