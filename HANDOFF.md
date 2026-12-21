@@ -71,8 +71,32 @@ Paste this into a new Claude Code session to continue the work.
 
 5. **Published to GitHub** (2026-12-21): added `.gitignore` (Python cache, `config.json`, probe logs, captures) and pushed to frnno967/qu-sb-remote. `qu_link.py`'s default `--ip` is now the Qu factory default 192.168.1.70; use `--ip 192.168.0.163` for this mixer.
 
-## Next
-1. On Ubuntu, clone the repo (above), start the app, and test the link button: link and unlink 7+8 while watching the desk, and check 1+2 shows as linked (purple).
-2. Done on Ubuntu (2026-12-21): the link button was tested on the desk (link/unlink works), but moving a fader on a desk-linked pair made the partner jump, because the app and the desk both moved it. The app now copies changes to the partner only for app-only links (`copyTo()` in `public/index.html`); desk links are left to the mixer.
-3. Done on Ubuntu (2026-12-21): `mock_mixer.py` simulates the desk link on a second port (hello/UDP heartbeat with the 6 s timeout, state dump with link flags, link/unlink with the echo and F7 notice). Linked inputs follow each other's fader, sends, gain, 48V, trim and mute, and linking copies the left input's settings to the right. `--demo` connects `DeskLink` to it (`desk.port`), with Keys L + Keys R (11+12) linked at start.
+## Desk link: status
+1. Done (2026-12-21): the link button was tested on the real desk from Ubuntu. Link and unlink work, and 1+2 shows as linked.
+2. Done (2026-12-21): moving a fader on a desk-linked pair made the partner jump, because the app and the desk both moved it. The app now copies changes to the partner only for app-only links (`copyTo()` in `public/index.html`); desk links are left to the mixer.
+3. Done (2026-12-21): `mock_mixer.py` simulates the desk link on a second port (hello/UDP heartbeat with the 6 s timeout, state dump with link flags, link/unlink with the echo and F7 notice). Linked inputs follow each other's fader, sends, gain, 48V, trim and mute, and linking copies the left input's settings to the right. `--demo` connects `DeskLink` to it (`desk.port`), with Keys L + Keys R (11+12) linked at start.
 4. Unknowns: the Qu-Pad protocol is undocumented and was only checked on Qu-SB firmware 1.97; other models or firmware may differ (the app then falls back to app-only links).
+
+## Next session: feature parity with Qu-Pad
+**Goal (stated by the user):** support as many mixer features as possible in the browser, so it can do what the Qu-Pad iPad app does: delay, EQ, compression and everything else that can be controlled.
+
+**What we have.** The MIDI full-state sync already carries many settings the app ignores. NRPN parameter IDs that aren't mapped yet, with how many times each appeared in one sync:
+- `01`–`07`, `09`–`0B`, `0D`–`11`: 15 IDs, ×53 each (one per channel with processing)
+- `61`–`68`: ×49 each
+- `41`–`46`: ×35 each (inputs + ST)
+- `6B`–`6D`: ×57 each
+- `48`, `49`: ×66 each
+- `70`: ×392; `71`: ×14; `56`: ×11; `5E`, `47`: ×4 each
+
+The counts suggest these are the channel processing (HPF, gate, 4-band PEQ, compressor, delay) and bus settings, but **none of this is confirmed**.
+
+Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo): `qu_probe_log.txt` (probe run, including raw traffic), `link_capture.log.json` (full NRPN snapshots of the whole desk) and `link_capture.py` (the read-only snapshot-and-diff capture script).
+
+**Plan**
+1. **Map the settings, read-only.** Change one setting at a time in Qu-Pad (for example PEQ band 1 gain, then its frequency, then compressor threshold) while `link_capture.py` records. Each snapshot diff gives the parameter ID, the VX value, and the value scale (how raw values convert to dB, Hz, ms or ratios). Nothing is sent to the mixer.
+2. **Check writing, with the user's OK first.** For each group of settings, send one test change on an unused channel while the user watches the desk.
+3. **Build the UI.** Add a channel detail panel, opened from a strip like Qu-Pad's processing screens, with sections for HPF, gate, PEQ (with a frequency-response curve), compressor and delay. Keep the app's existing style and the single `public/index.html`.
+4. **Extend the simulated mixer** (`mock_mixer.py`) with the new parameters so `--demo` shows them.
+5. **Use the Qu-Pad protocol (TCP 51326) where MIDI stops.** FX settings, the graphic EQ on outputs, routing and patching, and some system settings may only be reachable there. Capture Qu-Pad over USB from the Mac (`rvictl`, as for the desk link) and decode with the same snapshot-and-diff approach.
+
+**For that session:** have Qu-Pad handy, and a channel whose settings can be changed for the write tests. Remember the mixer allows only one MIDI client: close the app before running captures.
