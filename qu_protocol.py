@@ -207,6 +207,20 @@ STEREO_METER_CHANNELS = {c for kind, chans, _ in METER_LAYOUT if kind in ('st_in
 for _c in CHANNELS:
     _c['stereo'] = _c['ch'] in STEREO_METER_CHANNELS
 
+# ---- RTA (31-band 1/3-octave spectrum) ----
+# In the meter block's Stereo Monitor block (per the protocol doc): RTA L then RTA R, 31 bands each.
+# For Qu-32/Pac/SB the monitor block starts at value 640; RTA L at 656, RTA R at 687.
+RTA_BASE_L, RTA_BASE_R, RTA_N = 656, 687, 31
+RTA_FREQS = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800,
+             1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000]
+
+def rta_bands(values):
+    """31-band spectrum (dB) from a decoded meter value list: per-band max of the L and R RTA.
+    The Qu has one RTA, fed by the PAFL/monitor bus (Main LR when nothing is soloed)."""
+    if len(values) < RTA_BASE_R + RTA_N:
+        return []
+    return [max(-90, round(max(values[RTA_BASE_L + k], values[RTA_BASE_R + k]))) for k in range(RTA_N)]
+
 
 def map_meters(values):
     """dB value list -> {ch: (left, right, preamp)}. Stereo: L block (10) then R block (10)."""
@@ -469,7 +483,9 @@ class QuMixer:
             if self.box in (3, 4, 5):   # meter layout known for Qu-32 / Qu-Pac / Qu-SB
                 self.meters_on()
         elif cmd == 0x13 and self.box in (3, 4, 5):
-            self._emit('meters', map_meters(meter_values(s[10:-1])))
+            vals = meter_values(s[10:-1])
+            self._emit('meters', map_meters(vals))
+            self._emit('rta', rta_bands(vals))
         elif cmd == 0x02 and len(s) >= 12:
             name = bytes(s[11:-1]).decode('ascii', 'replace').replace('\0', '').strip()
             self._apply(s[10], 'name', name)

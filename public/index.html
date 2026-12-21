@@ -183,6 +183,9 @@
   .pgraph .curve { fill: none; stroke: var(--accent); stroke-width: 2; }
   .pgraph .curve.off { stroke: #5b636a; stroke-dasharray: 4 3; }
   .pgraph .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
+  .pgraph .rta rect { fill: #4b8f6a; opacity: .5; }
+  .pgraph.rta-dim .rta rect { opacity: .22; }
+  .pgraph .rtalbl { fill: #6b737a; font-size: 10px; text-anchor: end; }
   .pgraph .dotb { stroke: #0d0f11; stroke-width: 1.5; }
   .pgraph .dotb.drag { cursor: grab; touch-action: none; }
   .pgraph .dotb.drag:hover { stroke: #fff; }
@@ -307,6 +310,7 @@ const LAYERS = [
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
+let RTA_FREQS = [], rtaData = null, rtaSink = null;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
 let meterUi = {};   // ch -> [fn(l, r, pre)]
 let bus = null, layer = LAYERS[0];
 const touched = new Set();
@@ -325,6 +329,7 @@ function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app';
     if (m.proc) PROC = m.proc;
+    if (m.rtaFreqs) RTA_FREQS = m.rtaFreqs;
     if (procCh != null) renderProc();
     $('#demo').hidden = !demo;
     setHost(m.host); setRemote(m.remote);
@@ -352,6 +357,7 @@ function onMsg(m) {
   } else if (m.t === 'm') {
     const v = m.v;
     for (let i = 0; i < CH.length; i++) { const f = meterUi[CH[i].ch]; if (f) for (const fn of f) fn(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
+    if (m.rta) { rtaData = m.rta; if (rtaSink) rtaSink(m.rta); }
   } else if (m.t === 'info') {
     setHost(m.host); setInfo(m.info);
     // saved mixer can't be reached (moved IP, different network): offer the picker once
@@ -802,7 +808,7 @@ function renderAssign() {
   }
 }
 function openProc(ch) { procCh = ch; $('#proc').hidden = false; renderProc(); }
-function closeProc() { procCh = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
+function closeProc() { procCh = null; rtaSink = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
 function stepProc(dir) {
   const list = CH.filter(c => procSections(c).length);
   const i = list.findIndex(c => c.ch === procCh);
@@ -818,6 +824,7 @@ document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if
 
 function renderProc() {
   for (const k in pui) delete pui[k];
+  rtaSink = null;   // the RTA overlay (if any) re-registers itself when eqGraph rebuilds below
   const c = CH.find(x => x.ch === procCh); if (!c) return closeProc();
   const secs = procSections(c);
   if (!secs.some(x => x.id === procTab)) procTab = secs[0].id;
@@ -931,6 +938,28 @@ function eqGraph(c) {
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { svg.appendChild(svgEl('line', { class: 'grid', x1: fx(f), x2: fx(f), y1: 0, y2: H })); const t = svgEl('text', { x: fx(f) + 3, y: H - 4 }); t.textContent = f >= 1000 ? f / 1000 + 'k' : f; svg.appendChild(t); }
   for (const g of [-12, -6, 6, 12]) { svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: W, y1: gy(g), y2: gy(g) })); const t = svgEl('text', { x: 3, y: gy(g) - 2 }); t.textContent = (g > 0 ? '+' : '') + g; svg.appendChild(t); }
   svg.appendChild(svgEl('line', { class: 'grid zero', x1: 0, x2: W, y1: gy(0), y2: gy(0) }));
+  // RTA spectrum overlay (behind the curve). Only on Main LR, where the Qu's single PAFL-fed RTA
+  // analyses the main mix with nothing soloed — no soloing, no side effects.
+  let rtaBars = null, rtaLbl = null;
+  if (c.kind === 'main' && RTA_FREQS.length) {
+    const grp = svgEl('g', { class: 'rta' });
+    const bw = W / RTA_FREQS.length * 0.82;
+    rtaBars = RTA_FREQS.map(f => { const rc = svgEl('rect', { x: (fx(f) - bw / 2).toFixed(1), width: bw.toFixed(1), y: H, height: 0 }); grp.appendChild(rc); return rc; });
+    svg.appendChild(grp);
+    rtaLbl = svgEl('text', { class: 'rtalbl', x: W - 6, y: 13 }); svg.appendChild(rtaLbl);
+    const drawRta = (data) => {
+      if (!rtaBars) return;
+      const solo = CH.some(ch => (state[ch.ch].p || {})[0x51] === 1);
+      rtaLbl.textContent = solo ? 'RTA: solo source' : 'RTA: main mix';
+      svg.classList.toggle('rta-dim', solo);
+      if (!data) return;
+      for (let k = 0; k < rtaBars.length; k++) {
+        const y = Math.max(0, Math.min(H, H * (1 - (data[k] + 90) / 90)));   // -90..0 dB -> bottom..top
+        rtaBars[k].setAttribute('y', y.toFixed(1)); rtaBars[k].setAttribute('height', (H - y).toFixed(1));
+      }
+    };
+    drawRta(rtaData); rtaSink = drawRta;
+  }
   const area = svgEl('path', { class: 'area' }), curve = svgEl('path', { class: 'curve' });
   svg.append(area, curve);
   const bandCols = { LF: '#ff8a4c', LM: '#ffd84c', HM: '#6be08a', HF: '#4fb3ff' };

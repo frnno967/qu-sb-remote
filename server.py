@@ -22,7 +22,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS  # noqa: E402
+from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DeskLink  # noqa: E402
 
@@ -152,7 +152,7 @@ def hello():
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'proc': {'params': PROC, 'sections': PROC_SECTIONS, 'geqBands': GEQ_BANDS,
-                     'unlocked': proc_unlocked()}}
+                     'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS}
 
 
 def proc_unlocked():
@@ -257,24 +257,33 @@ mixer.on('ds', lambda d: broadcast({'t': 'ds', **d}))
 # Meters: the mixer sends them fast; forward the latest at most ~15 times a second.
 # Payload: for each channel in CHANNELS order, [left, right, preamp] in whole dB (-90 = silence/none).
 _latest_meters = None
+_latest_rta = None
 def _on_meters(m):
     global _latest_meters
     _latest_meters = m
+def _on_rta(r):
+    global _latest_rta
+    _latest_rta = r
 mixer.on('meters', _on_meters)
+mixer.on('rta', _on_rta)
 _CH_ORDER = [c['ch'] for c in CHANNELS]
 
 
 async def meter_pump():
-    global _latest_meters
+    global _latest_meters, _latest_rta
     while True:
         await asyncio.sleep(1 / 15)
         m, _latest_meters = _latest_meters, None
+        r, _latest_rta = _latest_rta, None
         if m is None or not clients: continue
         flat = []
         for ch in _CH_ORDER:
-            l, r, pre = m.get(ch, (-90, -90, -90))
-            flat += [max(-90, min(30, round(l))), max(-90, min(30, round(r))), max(-90, min(30, round(pre)))]
-        broadcast({'t': 'm', 'v': flat})
+            l, r2, pre = m.get(ch, (-90, -90, -90))
+            flat += [max(-90, min(30, round(l))), max(-90, min(30, round(r2))), max(-90, min(30, round(pre)))]
+        msg = {'t': 'm', 'v': flat}
+        if r:
+            msg['rta'] = r
+        broadcast(msg)
 
 mixer.on('info', lambda info: broadcast({'t': 'info', 'info': info, 'host': mixer.host}))
 mixer.on('reset', lambda: broadcast(hello()))

@@ -104,6 +104,15 @@ def _meter_block(st, ds, t):
                 lv = -12 + 4 * math.sin(t * 2 + ch) + lvl(st[ch]['fader'])
                 block = [-90, lv, lv, lv, lv, -90 if st[ch]['mute'] else lv, lv, -90, 0, 0]
             vals += block if size == 10 else block + block     # stereo: L block then R block
+    # Stereo Monitor block (16 values, 640-655) then RTA L (656-686) and RTA R (687-717),
+    # so --demo exercises the EQ-screen RTA overlay. Monitor values are cosmetic (app ignores them).
+    main = -12 + lvl(st[0x67]['fader'])
+    vals += [main] * 16
+    for side in range(2):
+        for k in range(31):
+            db = -82 + 26 * math.exp(-((k - 8) ** 2) / 40) + 10 * max(0, 1 - abs(k - 19) / 19) \
+                 + 6 * math.sin(t * 2.5 + k * 0.6 + side)
+            vals.append(max(-90, min(0, db)))
     raw = bytearray()
     for v in vals: raw += (max(-128, min(127, round(v * 256) / 256)) * 256 + 0x8000).__int__().to_bytes(2, 'little')
     return pack_7in8(raw)
