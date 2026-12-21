@@ -316,6 +316,9 @@ function partnerOf(ch) {
   if (!links.has(odd)) return null;
   return ch === odd ? odd + 1 : odd;
 }
+// The channel to copy a change to. Only for app-only links: a desk link already makes the mixer
+// move the partner, and copying as well makes the two fight.
+const copyTo = (ch) => linkMode === 'app' ? partnerOf(ch) : null;
 const refresh = (key) => (ui[key] || []).forEach(fn => fn());
 
 // ---------- preamp / trim control for a channel ----------
@@ -362,7 +365,7 @@ function knob(g, c) {
     v = Math.max(0, Math.min(127, Math.round(v)));
     const old = pget(c.ch, g); if (v === old) return;
     sendParam(c.ch, g, v);
-    const pc = partnerOf(c.ch), pch = pc != null && CH.find(x => x.ch === pc);
+    const pc = copyTo(c.ch), pch = pc != null && CH.find(x => x.ch === pc);
     if (pch) {   // linked: move the partner's gain by the same number of dB
       const pg = gainCtl(pch);
       if (pg) sendParam(pc, pg, gainVal(pg, gainDb(pg, pget(pc, pg)) + gainDb(g, v) - gainDb(g, old)));
@@ -392,7 +395,7 @@ function phantomBtn(g, c) {
   draw(); reg(key, draw);
   b.onclick = () => {
     const on = pget(c.ch, d) !== 1;
-    const pc = partnerOf(c.ch), pch = pc != null && CH.find(x => x.ch === pc), pg = pch && gainCtl(pch);
+    const pc = copyTo(c.ch), pch = pc != null && CH.find(x => x.ch === pc), pg = pch && gainCtl(pch);
     sendParam(c.ch, d, on ? 1 : 0);
     if (pg && pg.p48) sendParam(pc, pg.p48, on ? 1 : 0);
   };
@@ -411,8 +414,8 @@ function strip(c, viaBus, isMaster) {
   const putV = (ch, v) => { if (sendMode) state[ch].send[viaBus.vx] = v; else state[ch].fader = v; };
   const sendV = (ch) => throttled(valKey(ch), () => send(sendMode ? { t: 'send', ch, vx: viaBus.vx, v: getV(ch) } : { t: 'fader', ch, v: getV(ch) }));
   const isInput = c.kind === 'input';
-  const pc = partnerOf(c.ch);
-  if (pc != null) el.classList.add(pc > c.ch ? 'lk-l' : 'lk-r');
+  const lp = partnerOf(c.ch), pc = copyTo(c.ch);
+  if (lp != null) el.classList.add(lp > c.ch ? 'lk-l' : 'lk-r');
 
   // name
   const name = document.createElement('div'); name.className = 'name';

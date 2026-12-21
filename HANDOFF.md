@@ -73,6 +73,6 @@ Paste this into a new Claude Code session to continue the work.
 
 ## Next
 1. On Ubuntu, clone the repo (above), start the app, and test the link button: link and unlink 7+8 while watching the desk, and check 1+2 shows as linked (purple).
-2. Watch for double changes while a pair is desk-linked: the app still copies fader/gain/mute to the partner, which the desk also does. If anything looks off, skip the app-side copying when `linkMode` is `'desk'` (`partnerOf()` in `public/index.html`).
+2. Done on Ubuntu (2026-12-21): the link button was tested on the desk (link/unlink works), but moving a fader on a desk-linked pair made the partner jump, because the app and the desk both moved it. The app now copies changes to the partner only for app-only links (`copyTo()` in `public/index.html`); desk links are left to the mixer.
 3. Possibly: simulate the desk link in `mock_mixer.py` so `--demo` can show it.
 4. Unknowns: the Qu-Pad protocol is undocumented and was only checked on Qu-SB firmware 1.97; other models or firmware may differ (the app then falls back to app-only links).
