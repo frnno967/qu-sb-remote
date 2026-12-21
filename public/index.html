@@ -135,7 +135,12 @@
   .rtog.pp.on { background: #6aa0ff; border-color: #6aa0ff; }
   .strip.unassigned .fader { opacity: .38; }
 
-  #proc { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  #proc, #assign { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  .adlg { width: min(720px, 100%); max-height: 86vh; }
+  .agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; padding: 12px 14px; overflow: auto; }
+  .actog { padding: 9px 4px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); cursor: pointer; font-size: 11px; font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .actog.on { background: var(--accent); border-color: var(--accent); color: #04141f; }
+  .actog:hover { border-color: var(--dim); }
   .pdlg { width: min(1000px, 100%); height: min(720px, 100%); }
   .phead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
   .phead h2 { margin: 0; font-size: 16px; }
@@ -242,6 +247,17 @@
   </div>
 </div>
 
+<div id="assign" hidden>
+  <div class="dlg adlg">
+    <div class="phead">
+      <h2 id="assignTitle"></h2><span id="assignSub" class="pk-sub"></span>
+      <div class="grow"></div>
+      <button class="x" id="assignClose" title="Close">✕</button>
+    </div>
+    <div class="agrid" id="assignBody"></div>
+  </div>
+</div>
+
 <script>
 'use strict';
 // ---------- level law (Qu NRPN fader / send table, 0..127 → dB) ----------
@@ -308,6 +324,7 @@ function onMsg(m) {
     const key = m.ch + ':' + m.key + (m.sub != null ? ':' + m.sub : '');
     if (!touched.has(key) && ui[key]) ui[key].forEach(fn => fn());
     if (!touched.has(key) && pui[key]) pui[key].forEach(fn => fn());
+    if (!touched.has(key) && aui[key]) aui[key].forEach(fn => fn());
     // a channel's preamp source changed (local / dSNAKE / USB): rebuild so its gain control fits
     if (m.key === 'p' && [0x57, 0x12, 0x5D].includes(+m.sub)) scheduleRender();
   } else if (m.t === 'ds') {
@@ -509,6 +526,14 @@ function strip(c, viaBus, isMaster) {
     pb.title = 'Processing: ' + procSections(c).map(x => x.label).join(', ');
     pb.onclick = () => openProc(c.ch);
     el.appendChild(pb);
+  }
+
+  // DCA / mute-group master: open the channel-assignment panel
+  if (c.kind === 'dca' || c.kind === 'mutegroup') {
+    const ab = document.createElement('button'); ab.className = 'procbtn'; ab.textContent = 'ASSIGN';
+    ab.title = 'Choose which channels belong to ' + c.label;
+    ab.onclick = () => openAssign(c.ch);
+    el.appendChild(ab);
   }
 
   // link toggle, on the left channel of each input pair
@@ -723,6 +748,26 @@ function psend(ch, d, v, vx) {
   }
 }
 
+// ---------- DCA / mute-group assignment dialog ----------
+const aui = {};                       // key `ch:dca|mg:grp` -> [redraw fn]
+let assignCh = null;
+function openAssign(ch) { assignCh = ch; $('#assign').hidden = false; renderAssign(); }
+function closeAssign() { assignCh = null; $('#assign').hidden = true; for (const k in aui) delete aui[k]; $('#assignBody').innerHTML = ''; }
+function renderAssign() {
+  const c = CH.find(x => x.ch === assignCh); if (!c) return closeAssign();
+  for (const k in aui) delete aui[k];
+  const isMG = c.kind === 'mutegroup', grp = isMG ? c.ch - 0x50 : c.ch - 0x10, key = isMG ? 'mg' : 'dca';
+  $('#assignTitle').textContent = 'Assign to ' + c.label;
+  $('#assignSub').textContent = isMG ? 'tap a channel to add it to this mute group' : 'tap a channel to add it to this DCA';
+  const body = $('#assignBody'); body.innerHTML = '';
+  for (const s of CH.filter(x => ['input', 'stereo', 'fxret'].includes(x.kind))) {
+    const b = document.createElement('button'); b.className = 'actog'; const st = state[s.ch];
+    const draw = () => { const on = (st[key][grp] ?? 0) === 1; b.classList.toggle('on', on); b.textContent = st.name || s.label; };
+    draw(); (aui[`${s.ch}:${key}:${grp}`] = aui[`${s.ch}:${key}:${grp}`] || []).push(draw);
+    b.onclick = () => { const on = (st[key][grp] ?? 0) !== 1; st[key][grp] = on ? 1 : 0; draw(); send({ t: key, ch: s.ch, grp, on }); };
+    body.appendChild(b);
+  }
+}
 function openProc(ch) { procCh = ch; $('#proc').hidden = false; renderProc(); }
 function closeProc() { procCh = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
 function stepProc(dir) {
@@ -734,7 +779,9 @@ $('#procClose').onclick = closeProc;
 $('#procPrev').onclick = () => stepProc(-1);
 $('#procNext').onclick = () => stepProc(1);
 $('#proc').onclick = (e) => { if (e.target.id === 'proc') closeProc(); };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && procCh != null) closeProc(); });
+$('#assignClose').onclick = closeAssign;
+$('#assign').onclick = (e) => { if (e.target.id === 'assign') closeAssign(); };
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (assignCh != null) closeAssign(); else if (procCh != null) closeProc(); });
 
 function renderProc() {
   for (const k in pui) delete pui[k];

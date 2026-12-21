@@ -44,8 +44,9 @@ BUSES = [
 
 def blank_state():
     # asn = mix/grp/FX send assign on/off (key = send VX); pp = send pre/post (key = send VX, 1 = pre)
+    # dca / mg = DCA-group / mute-group membership (key = group index 0-3, value 0/1)
     return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}, 'geq': {},
-                      'asn': {}, 'pp': {}} for c in CHANNELS}
+                      'asn': {}, 'pp': {}, 'dca': {}, 'mg': {}} for c in CHANNELS}
 
 
 # Per-channel parameters kept in state[ch]['p'][id] (NRPN parameter IDs from the Qu MIDI protocol)
@@ -353,6 +354,14 @@ class QuMixer:
         v = 1 if pre else 0
         self._nrpn_out(ch, 0x50, v, vx); self._apply(ch, 'pp', v, vx)
 
+    def set_group_assign(self, ch, grp, on, mute_group=False):
+        """Add/remove a channel to DCA group (0x40) or mute group (0x5C). grp = 0-3.
+        VA packs the group index with the on bit (0x40); VX is 07."""
+        pid = 0x5C if mute_group else 0x40
+        va = (0x40 if on else 0) | (grp & 0x0F)
+        self._nrpn_out(ch, pid, va, 0x07)
+        self._apply(ch, 'mg' if mute_group else 'dca', 1 if on else 0, grp & 0x0F)
+
     def set_param(self, ch, pid, va, vx):
         if pid not in WRITABLE_PARAMS: return
         self._nrpn_out(ch, pid, va, vx)
@@ -421,6 +430,8 @@ class QuMixer:
                 elif pid == 0x16: self._apply(ch, 'pan', va, v)
                 elif pid == 0x55: self._apply(ch, 'asn', va, v)
                 elif pid == 0x50: self._apply(ch, 'pp', va, v)
+                elif pid == 0x40: self._apply(ch, 'dca', 1 if va & 0x40 else 0, va & 0x0F)
+                elif pid == 0x5C: self._apply(ch, 'mg', 1 if va & 0x40 else 0, va & 0x0F)
                 elif pid in CH_PARAMS or pid in DS_PARAMS: self._apply_param(ch, pid, va, v)
                 elif pid == GEQ_ID: self._apply(ch, 'geq', va, v)
                 elif pid in PROC_BY_ID: self._apply(ch, 'p', va, pid)

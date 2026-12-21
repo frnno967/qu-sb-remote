@@ -48,6 +48,9 @@ def _initial_state():
                     for b in BUSES if b['vx'] is not None} if c['kind'] in ('input', 'stereo', 'fxret') else {},
             'pp': {b['vx']: (1 if (is_live and i in (11, 12) and b['vx'] < 4) else 0)
                    for b in BUSES if b['vx'] is not None} if c['kind'] in ('input', 'stereo', 'fxret') else {},
+            # DCA / mute-group membership, 4 groups each (index 0-3)
+            'dca': {g: 0 for g in range(4)} if c['kind'] in ('input', 'stereo', 'fxret') else {},
+            'mg': {g: 0 for g in range(4)} if c['kind'] in ('input', 'stereo', 'fxret') else {},
         }
         if c['kind'] == 'input':
             dsnake = i >= 16                       # pretend 17-32 come from a dSNAKE stage box
@@ -67,6 +70,9 @@ def _initial_state():
                 if d['sec'] == sec['id'] and d['id'] != GEQ_ID: st[c['ch']]['p'][d['id']] = PROC_DEFAULTS.get(d['id'], 0)
             if sec['id'] == 'geq': st[c['ch']]['geq'] = {b: 0x40 for b in range(len(GEQ_BANDS))}
         if c['kind'] == 'input': st[c['ch']]['p'].update(DEMO_PROC.get(i, {}))
+        # demo DCA groups: DCA 1 = drums (Kick/Snare/HiHat/Toms), DCA 2 = vocals (Vox 1-3, Pastor)
+        if c['kind'] == 'input' and i in (0, 1, 2, 3, 4): st[c['ch']]['dca'][0] = 1
+        if c['kind'] == 'input' and i in (12, 13, 14, 15): st[c['ch']]['dca'][1] = 1
     st[0x67]['geq'].update({2: 0x48, 3: 0x46, 12: 0x38, 13: 0x36, 22: 0x44})   # a little GEQ on Main LR
     st[0x67]['p'][0x71] = 1
     return st
@@ -167,6 +173,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     elif acc['id'] == 0x20: x['send'][v] = acc['va']
                     elif acc['id'] == 0x55: x['asn'][v] = acc['va']
                     elif acc['id'] == 0x50: x['pp'][v] = acc['va']
+                    elif acc['id'] == 0x40: x['dca'][acc['va'] & 0x0F] = 1 if acc['va'] & 0x40 else 0
+                    elif acc['id'] == 0x5C: x['mg'][acc['va'] & 0x0F] = 1 if acc['va'] & 0x40 else 0
                     elif acc['id'] == 0x16: x['pan'][v] = acc['va']
                     elif acc['id'] == GEQ_ID: x['geq'][v] = acc['va']
                     elif acc['id'] in ds: ds[acc['id']][v] = acc['va']
@@ -194,6 +202,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                         for vx, v in x['send'].items(): nrpn(c['ch'], 0x20, v, vx)
                         for vx, v in x.get('asn', {}).items(): nrpn(c['ch'], 0x55, v, vx)
                         for vx, v in x.get('pp', {}).items(): nrpn(c['ch'], 0x50, v, vx)
+                        for g, on in x.get('dca', {}).items(): nrpn(c['ch'], 0x40, (0x40 if on else 0) | g, 0x07)
+                        for g, on in x.get('mg', {}).items(): nrpn(c['ch'], 0x5C, (0x40 if on else 0) | g, 0x07)
                         nrpn(c['ch'], 0x16, x['pan'][0x07], 0x07)
                 for pid, socks in ds.items():
                     for sock, va in socks.items(): nrpn(0x20, pid, va, sock)

@@ -179,6 +179,8 @@ def on_client_message(m):
     elif t == 'send': mixer.set_send(ch, int(m.get('vx', 0)), v)
     elif t == 'assign': mixer.set_assign(ch, int(m.get('vx', 0)), bool(m.get('on')))
     elif t == 'prepost': mixer.set_prepost(ch, int(m.get('vx', 0)), bool(m.get('pre')))
+    elif t == 'dca': mixer.set_group_assign(ch, int(m.get('grp', 0)), bool(m.get('on')))
+    elif t == 'mg': mixer.set_group_assign(ch, int(m.get('grp', 0)), bool(m.get('on')), mute_group=True)
     elif t == 'pan': mixer.set_pan(ch, int(m.get('vx', 0)), min(0x4A, v))
     elif t == 'mute': mixer.set_mute(ch, bool(m.get('on')))
     elif t == 'name': mixer.set_name(ch, m.get('name', ''))
