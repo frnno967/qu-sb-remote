@@ -30,7 +30,6 @@ Paste this into a new Claude Code session to continue the work.
 ## User preferences
 - **No confirmation prompts for phantom power.**
 - **Ask before sending anything that changes settings on the mixer.** Read-only captures and requests are fine.
-- Ask before pushing to GitHub or doing anything else outward-facing.
 
 ## Done so far
 1. **Fixed the meter decoding in `qu_protocol.py`.** This was checked against a real capture and then in the app by the user ("meters looked good").
