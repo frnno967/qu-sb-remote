@@ -8,7 +8,7 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 - **Preamp gain** for each input, with a signal light for setting levels. Works with local inputs and dSNAKE stage-box inputs (shown as "DS n"). Channels fed from USB and the ST inputs get a trim control instead.
 - **Phantom power (48V)** for each input, switched with one tap
 - **Level meters** next to every fader, with peak hold
-- **Processing screens** (the **PROC** button on a strip): HPF and polarity, gate, 4-band PEQ with a response curve, compressor with a transfer curve, delay, and the 28-band graphic EQ on outputs. *Read-only on a real mixer for now: see below.*
+- **Processing screens** (the **PROC** button on a strip): HPF and polarity, 4-band PEQ with a response curve, gate and compressor with transfer curves, delay, and the 28-band graphic EQ on outputs. *Read-only on a real mixer for now: see below.*
 - **Stereo linking** of input pairs (1+2, 3+4, …), shown and set on the desk itself
 - **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone.
 - **Finds your mixer automatically.** Pick it from a list.
@@ -78,7 +78,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
   If that connection can't be made (for example with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
 
 ## Processing screens: not verified yet
-Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in. On the EQ curve, drag a band's dot to set its frequency (left/right) and gain (up/down), and scroll over it to change its width; the grey dot is the HPF frequency.
+Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in. On the EQ curve, drag a band's dot to set its frequency (left/right) and gain (up/down), and scroll over it to change its width; the grey dot is the HPF frequency. On the gate and compressor curves, drag the dot left/right to set the threshold.
 The mixer reports all of these settings over MIDI, but A&H doesn't document which number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) is matched from default values and **not yet checked on a real desk**.
 So on a real mixer the screens **show** the desk's settings but don't change them. Start the app with `--allow-unverified` to try changing them anyway; a change could land on the wrong setting. In `--demo` everything works.
 Once a parameter has been checked, set `'verified': True` on its entry and it becomes editable.

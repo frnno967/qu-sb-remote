@@ -861,36 +861,61 @@ function eqGraph(c) {
   return svg;
 }
 
-function compGraph(c) {
-  const S = 190, lo = -60, hi = 18, svg = svgEl('svg', { class: 'pgraph small', viewBox: `0 0 ${S} ${S}` });
+// transfer curve (output level against input level) for a dynamics section. out(x) returns the output
+// in dB for an input of x dB while the section is in. The dot marks the threshold: drag it left/right.
+function dynGraph(c, sec, lo, out) {
+  const S = 190, hi = 18, svg = svgEl('svg', { class: 'pgraph small', viewBox: `0 0 ${S} ${S}` });
   const px = (db) => (db - lo) / (hi - lo) * S, py = (db) => S - (db - lo) / (hi - lo) * S;
-  for (const g of [-48, -36, -24, -12, 0, 12]) { svg.appendChild(svgEl('line', { class: 'grid', x1: px(g), x2: px(g), y1: 0, y2: S })); svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: S, y1: py(g), y2: py(g) })); }
+  for (let g = Math.ceil(lo / 12) * 12; g < hi; g += 12) { svg.appendChild(svgEl('line', { class: 'grid', x1: px(g), x2: px(g), y1: 0, y2: S })); svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: S, y1: py(g), y2: py(g) })); }
   const t = svgEl('text', { x: 4, y: 11 }); t.textContent = 'out'; svg.appendChild(t);
   const t2 = svgEl('text', { x: S - 16, y: S - 4 }); t2.textContent = 'in'; svg.appendChild(t2);
   svg.appendChild(svgEl('line', { class: 'grid zero', x1: px(lo), y1: py(lo), x2: px(hi), y2: py(hi) }));
   const curve = svgEl('path', { class: 'curve' }); svg.appendChild(curve);
+  const tD = pdef(sec, 'Threshold'), dot = svgEl('circle', { r: 7, class: 'dotb', fill: '#4fb3ff' }); svg.appendChild(dot);
+  dot.appendChild(svgEl('title', {})).textContent = 'Threshold: drag left/right';
   const draw = () => {
-    const T = pval(pdef('comp', 'Threshold'), praw(c.ch, pdef('comp', 'Threshold')));
-    const Rt = pval(pdef('comp', 'Ratio'), praw(c.ch, pdef('comp', 'Ratio')));
-    const G = pval(pdef('comp', 'Gain'), praw(c.ch, pdef('comp', 'Gain')));
-    const soft = praw(c.ch, pdef('comp', 'Knee')) === 1, K = soft ? 10 : 0, on = sectionOn(c.ch, 'comp');
-    const slope = Rt === Infinity ? 0 : 1 / Rt;
+    const on = sectionOn(c.ch, sec), T = pval(tD, praw(c.ch, tD));
     let d = '';
-    for (let i = 0; i <= 120; i++) {
-      const x = lo + (hi - lo) * i / 120;
-      let y = x;
-      if (on) {
-        if (K && Math.abs(x - T) <= K / 2) y = x + (slope - 1) * Math.pow(x - T + K / 2, 2) / (2 * K);
-        else if (x > T) y = T + (x - T) * slope;
-        y += G;
-      }
+    for (let i = 0; i <= 180; i++) {
+      const x = lo + (hi - lo) * i / 180, y = on ? out(x) : x;
       d += (i ? 'L' : 'M') + px(x).toFixed(1) + ' ' + Math.max(0, Math.min(S, py(y))).toFixed(1);
     }
     curve.setAttribute('d', d); curve.classList.toggle('off', !on);
+    dot.setAttribute('cx', px(T)); dot.setAttribute('cy', Math.max(0, Math.min(S, py(on ? out(T) : T)))); dot.setAttribute('opacity', on ? 1 : .35);
   };
   draw();
-  for (const p of PROC.params) if (p.sec === 'comp') preg(pk(c.ch, p), draw);
+  for (const p of PROC.params) if (p.sec === sec) preg(pk(c.ch, p), draw);
+  if (canWrite(tD)) {
+    dot.classList.add('drag');
+    const key = pk(c.ch, tD);
+    dot.addEventListener('pointerdown', (e) => { e.preventDefault(); dot.setPointerCapture(e.pointerId); touched.add(key); });
+    dot.addEventListener('pointermove', (e) => {
+      if (!dot.hasPointerCapture(e.pointerId)) return;
+      const r = svg.getBoundingClientRect(), x = lo + (e.clientX - r.left) / r.width * (hi - lo);
+      psend(c.ch, tD, pinv(tD, Math.max(tD.min, Math.min(tD.max, x))));
+    });
+    const end = () => setTimeout(() => touched.delete(key), 300);
+    dot.addEventListener('pointerup', end); dot.addEventListener('pointercancel', end);
+  }
   return svg;
+}
+
+function compGraph(c) {
+  const v = (n) => pval(pdef('comp', n), praw(c.ch, pdef('comp', n)));
+  return dynGraph(c, 'comp', -60, (x) => {
+    const T = v('Threshold'), Rt = v('Ratio'), G = v('Gain'), K = praw(c.ch, pdef('comp', 'Knee')) === 1 ? 10 : 0;
+    const slope = Rt === Infinity ? 0 : 1 / Rt;
+    let y = x;
+    if (K && Math.abs(x - T) <= K / 2) y = x + (slope - 1) * Math.pow(x - T + K / 2, 2) / (2 * K);
+    else if (x > T) y = T + (x - T) * slope;
+    return y + G;
+  });
+}
+
+// gate: signals below the threshold are turned down by the depth
+function gateGraph(c) {
+  const v = (n) => pval(pdef('gate', n), praw(c.ch, pdef('gate', n)));
+  return dynGraph(c, 'gate', -72, (x) => x >= v('Threshold') ? x : x - v('Depth'));
 }
 
 // --- sections ---
@@ -903,8 +928,8 @@ function secHpf(c, body) {
 }
 function secGate(c, body) {
   const ch = c.ch, k = (n) => pknob(ch, pdef('gate', n));
-  body.appendChild(el('div', 'prow')).append(
-    group('Gate', ptoggle(ch, pdef('gate', 'In')), k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
+  body.appendChild(el('div', 'prow')).append(gateGraph(c), group('Gate', ptoggle(ch, pdef('gate', 'In'))));
+  body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
 }
 function secPeq(c, body) {
   const ch = c.ch;
