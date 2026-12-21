@@ -1,4 +1,4 @@
-# Qu-SB Remote – handoff notes (updated 2026-12-21)
+# Qu-SB Remote – handoff notes (updated 2026-12-21, end of the mapping session)
 
 Paste this into a new Claude Code session to continue the work.
 
@@ -20,6 +20,7 @@ Paste this into a new Claude Code session to continue the work.
   - `qu_link.py`: desk stereo links over Qu-Pad's protocol (TCP 51326); also a CLI (`--ip`, `--set 7 on|off`)
   - `qu_probe.py`: read-only test against a real mixer
   - `linux_launcher.py`: Linux app-menu launcher
+  - `tools/`: helpers for mapping the protocol (see "How to map a setting" below)
 - The app, launcher, auto-exit and network discovery all work.
 
 ## The mixer
@@ -77,89 +78,79 @@ Paste this into a new Claude Code session to continue the work.
 3. Done (2026-12-21): `mock_mixer.py` simulates the desk link on a second port (hello/UDP heartbeat with the 6 s timeout, state dump with link flags, link/unlink with the echo and F7 notice). Linked inputs follow each other's fader, sends, gain, 48V, trim and mute, and linking copies the left input's settings to the right. `--demo` connects `DeskLink` to it (`desk.port`), with Keys L + Keys R (11+12) linked at start.
 4. Unknowns: the Qu-Pad protocol is undocumented and was only checked on Qu-SB firmware 1.97; other models or firmware may differ (the app then falls back to app-only links).
 
-## Next session: feature parity with Qu-Pad
-**Goal (stated by the user):** support as many mixer features as possible in the browser, so it can do what the Qu-Pad iPad app does: delay, EQ, compression and everything else that can be controlled.
+## Processing screens: done (2026-12-21)
+The PROC button on a strip opens HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. Every parameter in `PROC` (`qu_protocol.py`) has been mapped against Qu-Pad's display on the real Qu-SB, and all of them are marked `verified: True`, so the app can change them on the real mixer. README and `mock_mixer.py` match.
 
-**What we have.** The MIDI full-state sync already carries many settings the app ignores. NRPN parameter IDs that aren't mapped yet, with how many times each appeared in one sync:
-- `01`–`07`, `09`–`0B`, `0D`–`11`: 15 IDs, ×53 each (one per channel with processing)
-- `61`–`68`: ×49 each
-- `41`–`46`: ×35 each (inputs + ST)
-- `6B`–`6D`: ×57 each
-- `48`, `49`: ×66 each
-- `70`: ×392; `71`: ×14; `56`: ×11; `5E`, `47`: ×4 each
+**Protocol facts** (NRPN: CC 63 = channel, 62 = ID, 06 = value VA, 26 = VX):
+- Processing parameters travel with **VX 00** (the app used to send 07, which was fixed). The GEQ uses VX = band. Fader 0x17/0x18 and 0x56 use VX 07.
+- Input 3 = MIDI channel 0x22 (inputs start at 0x20). Mix 1–4 = 0x60–0x63, Main LR = 0x67.
+- MIDI carries 7-bit values; Qu-Pad sets finer ones and the mixer reports them rounded (Qu-Pad's 200 Hz reads back as raw 0x2A = 196 Hz). Writing a raw value back gives exactly the predicted value in Qu-Pad, but not Qu-Pad's original fine value.
 
-The counts suggest these are the channel processing (HPF, gate, 4-band PEQ, compressor, delay) and bus settings, but **none of this is confirmed**.
+| Section | ID | Scale (raw 0–127 unless noted) |
+|---|---|---|
+| HPF | 0x14 In, 0x13 Freq | log 20 Hz–2 kHz |
+| Polarity | 0x6A | on/off |
+| Gate | 0x46 In; 0x44 Threshold; 0x45 Depth; 0x41 Attack; 0x43 Hold; 0x42 Release | lin −72..+18 dB; lin 0..60 dB; log 50 µs..300 ms; log 10 ms..5 s; log 10 ms..1 s |
+| PEQ | 0x11 In; LF 01–04, LM 05–07, HM 09–0B, HF 0D–10 (gain, freq, width, type) | gain 64 = 0 dB, ±15; freq log 20 Hz–20 kHz |
+| PEQ width | 0x03, 0x07, 0x0B, 0x0F | 25 fixed steps 1.5 … 1/9 oct (`PEQ_WIDTHS`). LM/HM raw = round(i·127/24); LF/HF raw = round((i+1)·127/25) |
+| PEQ type | 0x04 (LF), 0x10 (HF) | bell 0; shelf 6 (LF), 7 (HF). In Qu-Pad, shelf is the bottom end of the width slider |
+| Compressor | 0x68 In; 0x61 Type; 0x64 Soft Knee; 0x66 Threshold; 0x62 Attack; 0x63 Release; 0x67 Gain | type 0 Manual Peak, 1 Manual RMS, 2 Auto Slow Opto, 3 Auto Punchbag; lin −46..+18 dB; log 0.3..300 ms; log 100 ms..2 s; lin 0..18 dB |
+| Comp ratio | 0x65 | 17 fixed steps, raw = round(i·127/16): 1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.2, 4, 5, 6, 10, ∞ (`COMP_RATIOS`) |
+| Delay | 0x6D In; 0x6C Time | time raw **0–64** = 0–85.0 ms (≈1.33 ms a step). Checked on an input; outputs assumed the same |
+| GEQ | 0x71 In; 0x70 band gain, VX = band 0–27 (0 = 31 Hz … 27 = 16 kHz) | 64 = 0 dB, lin ±12 dB (checked from fader positions; Qu-Pad shows no numbers) |
 
-Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo): `qu_probe_log.txt` (probe run, including raw traffic), `link_capture.log.json` (full NRPN snapshots of the whole desk) and `link_capture.py` (the read-only snapshot-and-diff capture script).
+**Tested:**
+- Writing with `QuMixer.set_proc` on the desk: PEQ, HPF frequency, gate, compressor and delay. Each time, Qu-Pad updated live and a fresh snapshot matched the "before" snapshot exactly.
+- The UI against `--demo` with `tools/headless_check.py`.
+- **Not yet tested:** clicking the app's processing screens against the real desk from Ubuntu. Writing polarity and the GEQ from the app's code. Output delay.
 
-**Plan**
-1. **Map the settings, read-only.** Change one setting at a time in Qu-Pad (for example PEQ band 1 gain, then its frequency, then compressor threshold) while `link_capture.py` records. Each snapshot diff gives the parameter ID, the VX value, and the value scale (how raw values convert to dB, Hz, ms or ratios). Nothing is sent to the mixer.
-2. **Check writing, with the user's OK first.** For each group of settings, send one test change on an unused channel while the user watches the desk.
-3. **Build the UI.** Add a channel detail panel, opened from a strip like Qu-Pad's processing screens, with sections for HPF, gate, PEQ (with a frequency-response curve), compressor and delay. Keep the app's existing style and the single `public/index.html`.
-4. **Extend the simulated mixer** (`mock_mixer.py`) with the new parameters so `--demo` shows them.
-5. **Use the Qu-Pad protocol (TCP 51326) where MIDI stops.** FX settings, the graphic EQ on outputs, routing and patching, and some system settings may only be reachable there. Capture Qu-Pad over USB from the Mac (`rvictl`, as for the desk link) and decode with the same snapshot-and-diff approach.
+## Not mapped yet
+| ID | Where it appears (values) | Known so far |
+|---|---|---|
+| 0x40, 0x5C | almost every channel (0x03; 0x43 on a few) | Writing 00 or 43 to CH3 changed nothing on Qu-Pad's Ducker screen |
+| 0x6B | every channel with a delay (all 0) | Not the delay switch. Writing 1 to CH3 changed nothing on the Ducker screen. Possibly the CH page's FX/Ducker insert knob |
+| 0x47 | FX 1–4 (one value each) | FX type? |
+| 0x48, 0x49 | FX 1–4, VX 0–23 | FX parameters? |
+| 0x56 | stereo outputs 0x64–0x6D, VX 07 (0x25 = centre); also channel 0x04 | balance? |
+| 0x5E | groups 0x68–0x6B (all 0) | some group option |
 
-**Progress (2026-12-21, Ubuntu): UI built first, protocol to be verified later.**
-- `qu_protocol.py`: `PROC_SECTIONS` (which channel kinds have HPF, gate, PEQ, comp, delay, GEQ, taken from the real sync) and `PROC` (one entry per parameter: ID, section, band, scale and range, `verified`). `QuMixer.set_proc()` writes; incoming NRPNs for these IDs land in `state[ch]['p'][id]`, GEQ bands (ID 0x70, VX = band) in `state[ch]['geq'][band]`.
-- Mapping guesses in `PROC` (all `verified: False`): PEQ 01-11 (LF 01-04, LM 05-07, HM 09-0B, HF 0D-10, 11 in; gain 0x40 = 0 dB; freq log 20 Hz-20 kHz); comp 61 type, 62 attack, 63 release, 64 knee, 65 ratio, 66 threshold, 67 gain, 68 in; gate 41 attack, 42 release, 43 hold, 44 threshold, 45 depth, 46 in; HPF 13 freq, 14 in; 6A polarity; delay 6B in, 6C/6D = 14-bit time in samples at 48 kHz (max 341 ms); GEQ 70 band gain (0x40 = 0 dB), 71 in. Real input 1 defaults decode to PEQ 63 Hz / 196 Hz / 2.53 kHz / 9.86 kHz, HPF 99 Hz.
-- Still unknown, not in the UI: 47/48/49 on FX sends 00-03 (FX parameters?), 56 on stereo outputs (VA 0x25 = centre: balance?), 5E on groups.
-- `server.py`: sends the table in `hello` (`proc`); `{t: 'proc'}` writes only if the parameter is verified, or in `--demo`, or with the new `--allow-unverified` flag.
-- `public/index.html`: PROC button on each strip opens the processing screen (tabs per section, ◀ ▶ channel stepping, PEQ+HPF response curve, compressor transfer curve, delay knob + ms box, 28 GEQ sliders with Flat). Unverified controls are read-only with a notice. Processing is copied to the partner only for app-only links, as for the other controls.
-- `mock_mixer.py`: real default values for every channel kind, demo settings on Kick, Snare, Vox 1, Pastor and Main LR's GEQ; desk-linked inputs share processing.
-- Tested: demo in headless Chrome (all tabs render, no JS errors), write/re-sync round trip against the simulated mixer, and read-only display against the real desk.
-- **Next:** verify on the desk with `param_capture.py` (step list: change one setting at a time in Qu-Pad on Input 3, min/max/middle, ~3 s pauses, noting displayed values), correct `PROC`, set `verified: True`; then a write test per section with the user's OK.
+- **Ducker:** on CH3, no unmapped ID other than 0x40, 0x5C and 0x6B, and none of those changed the Ducker screen. So the ducker (trigger single/gang, input, attack, hold, release, threshold, depth) is probably **not in the MIDI protocol**; look for it in the Qu-Pad protocol.
+- **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (unless 47/48/49 are them), routing and patching, scenes.
 
-**For that session:** have Qu-Pad handy, and a channel whose settings can be changed for the write tests. Remember the mixer allows only one MIDI client: close the app before running captures.
+## How to map a setting (screen mirroring, the method used so far)
+1. **Mirror the iPad.** The iPad is connected to the Mac by USB. Run `osascript -e 'tell application "QuickTime Player" to new movie recording'`, then the user picks **iPad** as the camera with the arrow next to the record button (QuickTime's scripting can't select it). Mirroring only shows the screen: **the user has to move Qu-Pad's controls.**
+2. **Find the window number.** Use a few lines of Swift with `CGWindowListCopyWindowInfo` and look for the owner "QuickTime Player" and the window "Movie Recording". It was 446 last time. `screencapture -x -o -l <n> out.png` grabs just that window; Terminal already has Screen Recording permission.
+3. **Make sure the MIDI port is free.** The mixer takes only one MIDI client, so close the Ubuntu app first. Qu-Pad can stay connected.
+4. **Take a "before" snapshot:** `python3 tools/snapshot_capture.py 192.168.0.163 0 X_before.log` (writes `X_before.log.json`).
+5. **Start logging, in the background:**
+   - `python3 tools/param_capture.py 192.168.0.163 X.log X.log.stop 3600` logs every change with a timestamp.
+   - `python3 tools/mirror_watch.py X.log <window> X_shots` takes a screenshot 0.4 s after each burst of changes.
+6. **Give the user steps:** one setting at a time, minimum, maximum and 4–5 values in between, with a **1-second pause** at each stop. For stepped controls, ask them to go one step at a time.
+7. **Pair values with the display.** Replay the log up to each screenshot's timestamp to get the raw value at that moment. Crop the value boxes and stack them into one image to read them all at once. Swift with CoreGraphics works for this; the system Python has no PIL.
+8. **Finish:** stop the logging with `touch X.log.stop`. Take an "after" snapshot and diff it against "before". **Ask the user** before writing the original raw values back with `QuMixer.set_proc`, then check that a new snapshot matches "before".
 
-## Done: PEQ and HPF mapped by screen mirroring (2026-12-21, Mac)
-- **Method:** the iPad is mirrored to the Mac with QuickTime (File › New Movie Recording, camera = iPad). Mirroring only shows the screen, so the user moves the controls in Qu-Pad. `tools/param_capture.py` logs the MIDI changes, and `tools/mirror_watch.py` screenshots the QuickTime window 0.4 s after each burst of changes (`screencapture -l <window number>`; Terminal already has Screen Recording permission). Raw values and Qu-Pad's display are then paired by timestamp. Captures are in `~/qu-sb-captures/` on the Mac.
-- **Confirmed and marked `verified: True`** (CH3 = MIDI channel 0x22):
-  - PEQ In 0x11.
-  - Gain 01/05/09/0D: 64 = 0 dB, 0 = −15, 127 = +15.
-  - Freq 02/06/0A/0E: log 20 Hz–20 kHz.
-  - Width 03/07/0B/0F: 25 fixed steps, 1.5 … 1/9 oct (`PEQ_WIDTHS`). LM/HM: raw = round(i·127/24). LF/HF: raw = round((i+1)·127/25), so 0x05 = 1.5 oct.
-  - Type 04 (LF): bell 0, shelf 6. Type 10 (HF): bell 0, shelf 7. In Qu-Pad, shelf is the bottom end of the width slider; the width value is kept.
-  - HPF In 0x14, Freq 0x13: log 20 Hz–2 kHz.
-- **The formulas are exact.** After the app wrote raw values, Qu-Pad showed exactly the predicted 62.7 Hz, 196 Hz, 2.53 kHz, 9.86 kHz and 98.6 Hz. The mixer keeps finer values than MIDI's 7 bits: Qu-Pad set 63/200/2.50k/10.00k/100 Hz, which the mixer reports as the same raw values. So MIDI can't restore the exact originals; Qu-Pad's Reset can.
-- **Bug fixed:** processing parameters travel with **VX 00**, not 07. Every processing ID in the sync uses 00 (fader 0x17/0x18 and 0x56 use 07). `set_proc`, `server.py` and the UI now send 00; the simulated mixer reports processing with 00.
-- **First real write test passed:** the 14 original CH3 values were written with `QuMixer.set_proc`; Qu-Pad updated live and a fresh snapshot matched the "before" snapshot exactly. The UI's PEQ controls haven't been clicked against the real desk yet.
-- `tools/headless_check.py`: stdlib Chrome DevTools driver to check the UI against `--demo` (run JS, read values and exceptions, screenshot).
-- **Gate, verified:** In 0x46; Threshold 0x44 lin −72..+18 dB; Depth 0x45 lin 0..60 dB; Attack 0x41 log 50 µs..300 ms; Hold 0x43 log 10 ms..5 s; Release 0x42 log 10 ms..1 s. The earlier guesses were all right. Qu-Pad's gate screen has no other settings that travel over MIDI.
-- **Compressor, verified:** In 0x68; Type 0x61 (0 Manual Peak, 1 Manual RMS, 2 Auto Slow Opto, 3 Auto Punchbag); Soft Knee 0x64; Threshold 0x66 lin −46..+18 dB; Attack 0x62 log 0.3..300 ms; Release 0x63 log 100 ms..2 s; Gain 0x67 lin 0..18 dB. Ratio 0x65 is 17 fixed steps, raw = round(i·127/16): 1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.2, 4, 5, 6, 10, ∞ (`COMP_RATIOS`).
-- After each section, CH3 was written back over MIDI and a fresh snapshot matched the one before (user approved each write).
-- **Delay, verified on an input** (Qu-Pad: CH3 page, Delay box): In is **0x6D**, Time is **0x6C** alone, raw 0–64 = 0–85.0 ms (≈1.33 ms per step; Qu-Pad sets finer times, which the mixer reports rounded). The old guess (0x6B in, 14-bit time in 6C/6D) was wrong. 0x6B is in every delay's sync but never changed: meaning unknown. Output delay is assumed to use the same scale (not checked).
-- **Polarity 0x6A, verified** (Qu-Pad: CH3 page, Input Source box).
-- **GEQ, verified on Main LR** (Qu-Pad: LR › GEQ): In 0x71; Band 0x70 with VX = band 0–27 (0 = 31 Hz, 15 = 1 kHz, 27 = 16 kHz), raw 64 = 0 dB, linear ±12 dB. Qu-Pad shows no numbers on the GEQ, so the scale was checked from fader positions (0x23 ≈ −5, 0x50 ≈ +3, 0x64 ≈ +7). Qu-Pad's Reset sends all 28 bands at 0x40.
-- **Ducker (2026-12-21, user asked for the test):** with Qu-Pad on CH3 › Ducker, 0x40 (03 → 00, 43), 0x5C (03 → 00, 43) and 0x6B (00 → 01) were each written to CH3 and put back. Nothing on the ducker screen changed (screenshot pixel diff), and the end snapshot matched. CH3's sync has no other unmapped IDs, so the **ducker (trigger, input, attack, hold, release, threshold, depth) is probably not in the MIDI protocol**; look for it in the Qu-Pad protocol. 0x40 and 0x5C are still unknown; next, watch the Gate, Compressor and CH3 pages while writing them.
-- - **Every entry in `PROC` is now verified.** Not mapped yet: 0x6B (in every delay's sync), 47/48/49 on FX sends, 56 on stereo outputs, 5E on groups. Then the Qu-Pad-only features (FX settings, routing, scenes).
-- The UI's processing controls have been tested against `--demo` and the mixer's writes with `QuMixer.set_proc`, but not yet by clicking the app against the real desk.
+The raw captures, screenshots and snapshots are in `~/qu-sb-captures/` on the Mac, outside the repo.
 
-## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
-**Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.
+## Driving Qu-Pad from the Mac: blocked
+The plan was to have Claude tap Qu-Pad through WebDriverAgent (Apple's XCUITest runner), driven from Python; Appium isn't needed. Checked 2026-12-21:
+- The iPad (9th generation) runs **iPadOS 26.4.1**. Xcode 16.4 only fully supports iOS 18, so this needs **Xcode 26**, which needs **macOS 15.6+**. The Mac runs 15.5.
+- **Developer Mode is off** on the iPad (`devicectl` reports `developerModeStatus: disabled`, no DDI).
+- **No code-signing identity** on the Mac. The user would add an Apple ID in Xcode; with a free account the signature lasts 7 days.
+- **No Node or Homebrew** on the Mac, so MCP servers for mobile devices (which use WebDriverAgent anyway) aren't an option. No computer-use or device MCP tools were available in the session either.
 
-**How the Mac controls the iPad**
-- Use Appium with WebDriverAgent (an Apple XCUITest runner), installed on the Mac with Xcode, over the iPad's USB cable.
-- WebDriverAgent must be signed with the user's Apple ID (a free account works, but the signature expires every 7 days). This needs Developer Mode on the iPad, and the user does the signing steps.
-- From Python on the Mac, Claude launches Qu-Pad by its app ID, taps, drags and takes screenshots.
-- Qu-Pad's on-screen labels may also be readable through the iPad's accessibility system. If not, Claude reads values from the screenshots.
-- Fallback if signing is blocked: mirror the iPad's screen with QuickTime and control it by hand or by computer use. That is slower and less precise.
+Until then, use screen mirroring with the user working Qu-Pad. Sending unknown IDs blind is of little use: Qu-Pad only redraws the screen it's showing, and Claude can't change screens.
 
-**Capturing at the same time**
-- MIDI side: `tools/param_capture.py` (read-only live logger of every NRPN/mute/SysEx change, with timestamps; stops when its stop file appears) and `tools/snapshot_capture.py` (read-only full-state snapshots and diffs). Only one MIDI client is allowed, so the Ubuntu app must be closed.
-- Qu-Pad side: capture with `rvictl` and `tcpdump` on `rvi0`, as for the desk link. This finds settings that only travel over the Qu-Pad protocol (port 51326).
-- Each scripted step is logged with a timestamp, so changes line up with what Qu-Pad shows.
+## Next steps
+1. **Test from Ubuntu.** Update the app there (`git pull`, or replace the old `~/Downloads` copy with a clone). Then click the processing screens against the real desk: a PEQ change, the gate and compressor switches, the delay, polarity and a GEQ band.
+2. **Unknown IDs, with the user working Qu-Pad**, using the step list already prepared:
+   1. On the CH3 page, turn the FX/Ducker knob and press Insert (0x6B?).
+   2. Change each setting on CH3 › Ducker (to confirm none travel over MIDI).
+   3. On Mix5-6, move the balance (0x56).
+   4. On the Grp1-2 page, try each option (0x5E).
+   5. On FX1, move 2–3 parameters (0x48/0x49), and optionally change the FX type and back (0x47). Changing the type may reset FX1's settings.
+3. **Then the Qu-Pad protocol for what MIDI can't do:** capture over USB with `rvictl`/`tcpdump` on `rvi0`, as for the desk link. Diff the 7F 06 state dump (192-byte record per input) before and after one change in Qu-Pad. Start with the ducker.
 
-**What to map, in order**
-1. The guessed `PROC` table: HPF, gate, PEQ, compressor, delay and GEQ. For each setting: minimum, maximum and several values in between, reading the displayed value each time to fit the dB, Hz, ms or ratio scale.
-2. The settings the app hasn't identified yet: IDs 47/48/49 on the FX sends, 56 on stereo outputs, and 5E on groups.
-3. Features that may only exist in Qu-Pad's protocol: FX settings, routing and patching, scenes and other system settings.
-
-**Safety**
-- Driving Qu-Pad changes the real mixer, so the user approves each session first, and only a channel or bus they set aside is used.
-- Snapshot the full mixer state before and after each session, and put everything back afterwards. Check the restore by comparing the snapshots.
-- No scene recalls, network changes or firmware actions unless the user asks for them.
-
-**Output**
-- Corrections to the `PROC` table in `qu_protocol.py`, with `verified: True` on each confirmed entry.
-- Notes on any Qu-Pad-protocol findings in this file. Raw captures stay outside the repo (`.gitignore` covers `*.pcap`; keep logs in a folder like `~/qu-sb-captures`).
-
+**Safety, as before:**
+- The user approves each session and each write to the mixer. The user said any channel may be used for tests; Input 3 has been used so far.
+- Snapshot before and after, and put everything back.
+- No scene recalls, network changes or firmware actions unless asked.
