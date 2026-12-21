@@ -13,6 +13,7 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 - **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone. Each strip also shows **ON/OFF** (whether it feeds this mix) and **PRE/POST** (send taken before or after the fader); an unassigned channel's send fader is dimmed.
 - **Main LR routing:** on the *Main LR* view, each source has a **→ LR** toggle for whether it feeds the main mix.
 - **DCA & Mute Groups:** on the *DCA & Mute Grp* layer, each group master has an **ASSIGN** button that opens a panel for choosing which channels belong to that DCA or mute group.
+- **Input source:** a small button under each input's gain knob switches the source — **Local** preamp, **dSNAKE** stage box, or **USB** — and the gain control follows (preamp gain or digital trim).
 - **Finds your mixer automatically.** Pick it from a list.
 - Channel names are read from the mixer. Click a name to rename it (6 characters max).
 - Scene recall (1–100)

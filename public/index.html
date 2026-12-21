@@ -78,6 +78,10 @@
   .p48 { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 10px; font-weight: 700; cursor: pointer; }
   .p48.on { background: #b5341f; border-color: #e0553c; color: #fff; }
   .p48.none { visibility: hidden; border: 0; height: 21px; }
+  .srcbtn { width: 100%; padding: 2px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9px; font-weight: 700; letter-spacing: .02em; cursor: pointer; }
+  .srcbtn:hover { color: var(--text); border-color: var(--dim); }
+  .srcbtn[data-src="dSNAKE"] { color: #6aa0ff; border-color: #35507e; }
+  .srcbtn[data-src="USB"] { color: #58c37a; border-color: #2f6b45; }
 
   .lnk { position: absolute; top: 30px; right: -12px; z-index: 2; width: 22px; height: 22px; padding: 3px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
   .lnk svg { width: 100%; height: 100%; fill: none; stroke: var(--dim); stroke-width: 2.2; stroke-linecap: round; }
@@ -553,6 +557,21 @@ function strip(c, viaBus, isMaster) {
     gainBox.appendChild(knob(g, c));
     if (g.p48) gainBox.appendChild(phantomBtn(g, c));
     else { const sp = document.createElement('div'); sp.className = 'p48 none'; gainBox.appendChild(sp); }
+    // input source selector: Local preamp / dSNAKE stage box / USB (changes what the gain knob controls)
+    if (c.kind === 'input') {
+      const srcBtn = document.createElement('button'); srcBtn.className = 'srcbtn';
+      const srcOf = () => { const p = state[c.ch].p || {}; return p[0x12] === 1 ? 'USB' : p[0x57] === 1 ? 'dSNAKE' : 'Local'; };
+      const drawSrc = () => { const src = srcOf(); srcBtn.textContent = src; srcBtn.dataset.src = src; };
+      drawSrc(); reg(`${c.ch}:p:${0x12}`, drawSrc); reg(`${c.ch}:p:${0x57}`, drawSrc);
+      srcBtn.title = 'Input source: Local preamp → dSNAKE stage box → USB. Click to change.';
+      srcBtn.onclick = () => {
+        const cur = srcOf();
+        if (cur === 'Local') { send({ t: 'param', ch: c.ch, id: 0x57, vx: 0, v: 1 }); send({ t: 'param', ch: c.ch, id: 0x12, vx: 0, v: 0 }); }
+        else if (cur === 'dSNAKE') send({ t: 'param', ch: c.ch, id: 0x12, vx: 0, v: 1 });
+        else { send({ t: 'param', ch: c.ch, id: 0x12, vx: 0, v: 0 }); send({ t: 'param', ch: c.ch, id: 0x57, vx: 0, v: 0 }); }
+      };
+      gainBox.appendChild(srcBtn);
+    }
   } else gainBox.classList.add('hidden');
   el.appendChild(gainBox);
 
