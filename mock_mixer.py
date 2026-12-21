@@ -1,4 +1,5 @@
-"""A small simulated Qu-SB speaking the same MIDI-over-TCP protocol (for --demo and testing)."""
+"""A small simulated Qu-SB for --demo and testing. It speaks the same MIDI-over-TCP protocol as the
+mixer, plus the part of Qu-Pad's protocol (TCP 51326) that qu_link.py uses for desk stereo links."""
 import asyncio
 import random
 import time
@@ -6,10 +7,15 @@ import time
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8
+from qu_link import msg as link_msg, REC, INPUTS
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
               'Gtr 1', 'Gtr 2', 'Keys L', 'Keys R', 'Vox 1', 'Vox 2', 'Vox 3', 'Pastor']
+DEMO_LINKS = {10}       # desk-linked pairs at start, by zero-based left input: Keys L + Keys R (11+12)
+# Parameters a desk link copies to the partner input. Pan and solo stay separate per channel.
+LINKED_PARAMS = {0x17, 0x20, 0x19, 0x69, 0x52}   # fader, sends, gain, 48V, USB trim
+HEARTBEAT_TIMEOUT = 6   # like the real mixer: no UDP heartbeat for this long closes the Qu-Pad connection
 
 
 def _initial_state():
@@ -69,9 +75,42 @@ def _meter_block(st, ds, t):
     return pack_7in8(raw)
 
 
-async def start_mock_mixer(port=51325, wiggle=True):
+async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
+    """Start the simulated mixer. Returns the MIDI server; its .link_port is the Qu-Pad-protocol port."""
     st = _initial_state()
     ds = _ds_initial()
+    links = set(DEMO_LINKS)
+    midi_outs = set()       # out() of every connected MIDI client: the desk reports changes to all of them
+
+    def out_all(data):
+        for o in list(midi_outs): o(data)
+
+    def nrpn_all(ch, pid, va, vx):
+        out_all([0xB0 | N, 0x63, ch, 0x62, pid, 0x06, va, 0x26, vx])
+
+    def mute_all(ch):
+        out_all([0x90 | N, ch, 0x7F if st[ch]['mute'] else 0x3F, 0x80 | N, ch, 0])
+
+    def partner(ch):
+        i = ch - 0x20
+        return 0x20 + (i ^ 1) if 0 <= i < INPUTS and (i & ~1) in links else None
+
+    def copy_param(ch, pid, vx, to):
+        x, y = st[ch], st[to]
+        if pid == 0x17: y['fader'] = va = x['fader']
+        elif pid == 0x20: y['send'][vx] = va = x['send'].get(vx, 0)
+        elif pid in x['p']: y['p'][pid] = va = x['p'][pid]
+        else: return
+        nrpn_all(to, pid, va, vx)
+
+    def follow(ch, pid, vx):
+        """A linked input changed: move its partner the same way and report it, like the desk does."""
+        p = partner(ch)
+        if p is not None and pid in LINKED_PARAMS: copy_param(ch, pid, vx, p)
+
+    def follow_mute(ch):
+        p = partner(ch)
+        if p is not None: st[p]['mute'] = st[ch]['mute']; mute_all(p)
 
     async def client(reader, writer):
         last = [time.monotonic()]
@@ -86,7 +125,7 @@ async def start_mock_mixer(port=51325, wiggle=True):
 
         def on_msg(s, d):
             hi = s & 0xF0
-            if hi == 0x90 and d[1] and d[0] in st: st[d[0]]['mute'] = d[1] >= 0x40
+            if hi == 0x90 and d[1] and d[0] in st: st[d[0]]['mute'] = d[1] >= 0x40; follow_mute(d[0])
             if hi == 0xB0:
                 cc, v = d
                 if cc == 0x63: acc['ch'] = v
@@ -105,6 +144,7 @@ async def start_mock_mixer(port=51325, wiggle=True):
                                 if ch2 != acc['ch'] and y['p'].get(0x51):
                                     y['p'][0x51] = 0; nrpn(ch2, 0x51, 0, 0x07)
                     else: x['p'][acc['id']] = acc['va']
+                    follow(acc['ch'], acc['id'], v)
 
         def on_sysex(s):
             cmd = s[9] if len(s) > 9 else None
@@ -143,16 +183,17 @@ async def start_mock_mixer(port=51325, wiggle=True):
                 ch = 0x20 + random.randrange(16)
                 if random.random() < 0.7:
                     st[ch]['fader'] = max(0, min(0x7F, st[ch]['fader'] + round((random.random() - 0.5) * 20)))
-                    nrpn(ch, 0x17, st[ch]['fader'], 0x07)
+                    nrpn_all(ch, 0x17, st[ch]['fader'], 0x07); follow(ch, 0x17, 0x07)
                 else:
                     st[ch]['mute'] = not st[ch]['mute']
-                    out([0x90 | N, ch, 0x7F if st[ch]['mute'] else 0x3F, 0x80 | N, ch, 0])
+                    mute_all(ch); follow_mute(ch)
 
         async def meters():
             while not writer.is_closing():
                 await asyncio.sleep(0.05)
                 if meters_on[0]: out(SYSEX_PREFIX + [N, 0x13] + _meter_block(st, ds, time.monotonic()) + [0xF7])
 
+        midi_outs.add(out)
         tasks = [asyncio.ensure_future(sense()), asyncio.ensure_future(meters())]
         if wiggle: tasks.append(asyncio.ensure_future(wiggler()))
         try:
@@ -164,15 +205,82 @@ async def start_mock_mixer(port=51325, wiggle=True):
         except ConnectionError:
             pass
         finally:
+            midi_outs.discard(out)
             for t in tasks: t.cancel()
             writer.close()
 
-    return await asyncio.start_server(client, '127.0.0.1', port)
+    # ---- Qu-Pad protocol, desk links only (see qu_link.py for the message formats) ----
+    link_writers = set()
+    last_heartbeat = [time.monotonic()]
+
+    class Heartbeat(asyncio.DatagramProtocol):
+        def datagram_received(self, data, addr):
+            if data[:2] == b'\x7f\x25': last_heartbeat[0] = time.monotonic()
+
+    loop = asyncio.get_running_loop()
+    udp, _ = await loop.create_datagram_endpoint(Heartbeat, local_addr=('127.0.0.1', 0))
+    udp_port = udp.get_extra_info('sockname')[1]
+
+    def state_dump():
+        d = bytearray(REC * (INPUTS + 1))          # header, then one record per input
+        for i in range(INPUTS):
+            if (i & ~1) in links: d[REC + i * REC] = 1
+        return bytes(d)
+
+    def set_link(first, on):
+        if first % 2 or not 0 <= first < INPUTS: return
+        if on:
+            # linking copies the left input's settings to the right one, as the desk does
+            left, right = 0x20 + first, 0x20 + first + 1
+            for pid in (0x17, 0x19, 0x69, 0x52): copy_param(left, pid, 0x07, right)
+            for vx in st[left]['send']: copy_param(left, 0x20, vx, right)
+            st[right]['mute'] = st[left]['mute']; mute_all(right)
+            links.add(first)
+        else:
+            links.discard(first)
+        # the mixer echoes the change to every Qu-Pad client, then sends a 9-byte F7 notice
+        note = link_msg(0x09, bytes([0, first + 1, 1 if on else 0, 0, 0, 0]) + b'\xff' * 4)
+        note += bytes([0xF7, 0x22, 0x15, 0x26, 0x02, first + 1, 0xFF, 1 if on else 0, 0x00])
+        for w in list(link_writers):
+            if not w.is_closing(): w.write(note)
+
+    async def link_client(reader, writer):
+        async def watchdog():
+            while not writer.is_closing():
+                await asyncio.sleep(1)
+                if time.monotonic() - last_heartbeat[0] > HEARTBEAT_TIMEOUT: writer.close()
+        link_writers.add(writer)
+        dog = None
+        try:
+            while True:
+                head = await reader.readexactly(4)
+                if head[0] != 0x7F: break
+                ty, payload = head[1], await reader.readexactly(int.from_bytes(head[2:4], 'little'))
+                if ty == 0x00:                                     # hello: reply with our UDP port
+                    writer.write(link_msg(0x00, udp_port.to_bytes(2, 'little')))
+                    last_heartbeat[0] = time.monotonic()
+                    dog = dog or asyncio.ensure_future(watchdog())
+                elif ty == 0x04 and payload[:1] == b'\x02':
+                    writer.write(link_msg(0x06, state_dump()))
+                elif ty == 0x09 and len(payload) >= 3:
+                    set_link(payload[0], bool(payload[2]))
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            link_writers.discard(writer)
+            if dog: dog.cancel()
+            writer.close()
+
+    link_srv = await asyncio.start_server(link_client, '127.0.0.1', link_port)
+    srv = await asyncio.start_server(client, '127.0.0.1', port)
+    srv.link_server = link_srv
+    srv.link_port = link_srv.sockets[0].getsockname()[1]
+    return srv
 
 
 if __name__ == '__main__':
     async def _main():
-        srv = await start_mock_mixer(51325)
-        print('Mock Qu-SB listening on 127.0.0.1:51325')
+        srv = await start_mock_mixer(51325, link_port=51326)
+        print('Mock Qu-SB listening on 127.0.0.1:51325 (MIDI) and 51326 (desk links)')
         async with srv: await srv.serve_forever()
     asyncio.run(_main())

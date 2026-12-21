@@ -159,7 +159,7 @@ def links_msg():
 
 
 def connect_desk_link():
-    desk.connect('' if args.demo else mixer.host)
+    desk.connect('127.0.0.1' if args.demo else mixer.host)
 
 
 def on_client_message(m):
@@ -355,11 +355,12 @@ async def main():
         from mock_mixer import start_mock_mixer
         mock = await start_mock_mixer(0, wiggle=not args.still)
         mixer.port = mock.sockets[0].getsockname()[1]
+        desk.port = mock.link_port
         mixer.connect('127.0.0.1')
     else:
         host = args.mixer or config.get('host', '')
         if host: mixer.connect(host)
-        connect_desk_link()
+    connect_desk_link()
     global _stop
     _stop = asyncio.Event()
     url = f'http://localhost:{HTTP_PORT}'

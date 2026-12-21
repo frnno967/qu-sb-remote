@@ -41,7 +41,7 @@ Add it to the home screen to get a full-screen app. On Ubuntu, if phones can't c
 On Linux, the app menu entry repairs itself the first time you start the new copy. Or run `bash install-linux-menu-entry.sh` again.
 To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 
-**Try it without a mixer:** `python3 server.py --demo` starts a simulated Qu-SB.
+**Try it without a mixer:** `python3 server.py --demo` starts a simulated Qu-SB. It also simulates the desk's stereo links (Keys L + Keys R start linked).
 
 ## Stopping it
 - The app **quits by itself a few seconds after you close its browser window on this computer**. Reloading the page doesn't stop it.
@@ -73,7 +73,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Solo** works like PAFL on the desk. By default the Qu cancels the previous solo when you press a new one, and the app follows whatever the desk does.
 - **Link** (the chain button between two strips): linked pairs turn purple. The button shows and sets the **desk's own stereo link**, the same one as on the desk or in Qu-Pad, and it updates when someone changes it there.
   This uses a second connection on Qu-Pad's port (51326), because the MIDI protocol has no link command. It sits alongside Qu-Pad and doesn't use up the single MIDI connection.
-  If that connection can't be made (in `--demo`, or with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
+  If that connection can't be made (for example with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
 
 ## Meters
 The meter layout has been checked against a real Qu-SB (firmware 1.97). A&H's document describes it only roughly: values are 16-bit little-endian, and a stereo channel sends a full block for L followed by one for R.
@@ -106,7 +106,7 @@ Everything is saved to `qu_probe_log.txt`.
 - `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands
 - `discovery.py` – network search for mixers
 - `public/index.html` – the whole UI (one file)
-- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing
+- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links on a simulated Qu-Pad port
 - `qu_link.py` – desk stereo links over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
 - `qu_probe.py` – read-only mixer test
 - `linux_launcher.py` – creates, repairs or removes the Linux app-menu launcher

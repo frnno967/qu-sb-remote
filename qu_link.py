@@ -53,6 +53,7 @@ class DeskLink:
     def __init__(self, on_change=lambda: None):
         self.on_change = on_change
         self.host = ''
+        self.port = PORT        # the demo's simulated mixer listens elsewhere
         self.connected = False
         self.pairs = set()
         self._task = None
@@ -89,7 +90,7 @@ class DeskLink:
                 udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)  # meters land here unread
                 udp.bind(('', 0))
                 udp.setblocking(False)
-                reader, writer = await asyncio.wait_for(asyncio.open_connection(self.host, PORT), 5)
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), 5)
                 self._writer = writer
                 writer.write(msg(0x00, struct.pack('<H', udp.getsockname()[1])))
                 await self._session(reader, writer, udp)
