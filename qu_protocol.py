@@ -73,7 +73,8 @@ PROC_SECTIONS = [
 # until checked on the desk. Unverified parameters are read-only on a real mixer
 # unless the app is started with --allow-unverified (the demo mixer always allows them).
 # Scales (raw 0-127 -> display): bool; enum (options, raw values in 'values' if not 0, 1, 2...);
-# steps (fixed values, see PEQ_WIDTHS); lin min..max; bip (64 = 0, +-max); log min..max (exponential). Delay time is 14 bits over two IDs.
+# steps (fixed values, see PEQ_WIDTHS); lin min..max (raw 0..top, default 127); bip (64 = 0, +-max);
+# log min..max (exponential). Delay time is 14 bits over two IDs.
 def _p(pid, sec, name, scale, band=None, verified=False, **kw):
     return dict(id=pid, sec=sec, name=name, scale=scale, band=band, verified=verified, **kw)
 
@@ -94,7 +95,7 @@ COMP_RATIOS = dict(steps=[1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.
 PROC = [
     _p(0x14, 'hpf', 'In', 'bool', verified=True),
     _p(0x13, 'hpf', 'Frequency', 'log', min=20, max=2000, unit='Hz', verified=True),
-    _p(0x6A, 'hpf', 'Polarity', 'bool'),
+    _p(0x6A, 'hpf', 'Polarity', 'bool', verified=True),
     _p(0x46, 'gate', 'In', 'bool', verified=True),
     _p(0x44, 'gate', 'Threshold', 'lin', min=-72, max=18, unit='dB', verified=True),
     _p(0x45, 'gate', 'Depth', 'lin', min=0, max=60, unit='dB', sign=False, verified=True),
@@ -124,9 +125,10 @@ PROC = [
     _p(0x63, 'comp', 'Release', 'log', min=100, max=2000, unit='ms', verified=True),
     _p(0x67, 'comp', 'Gain', 'lin', min=0, max=18, unit='dB', verified=True),
     _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft'], verified=True),
-    _p(0x6B, 'delay', 'In', 'bool'),
-    _p(0x6C, 'delay', 'Time (high)', 'delay_hi'),
-    _p(0x6D, 'delay', 'Time (low)', 'delay_lo'),
+    _p(0x6D, 'delay', 'In', 'bool', verified=True),
+    # raw 0-64 (top), 64 = 85.0 ms; Qu-Pad sets finer times, which the mixer reports rounded to these steps.
+    # Checked on an input; the same scale is assumed for outputs. 0x6B is in every delay's sync, meaning unknown.
+    _p(0x6C, 'delay', 'Time', 'lin', min=0, max=85, top=64, unit='ms', verified=True),
     _p(0x71, 'geq', 'In', 'bool'),
     _p(0x70, 'geq', 'Band', 'bip', max=12, unit='dB'),        # VX = band 0-27
 ]
@@ -134,7 +136,6 @@ PROC_BY_ID = {d['id']: d for d in PROC}
 GEQ_ID = 0x70
 GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '315', '400', '500', '630',
              '800', '1k', '1k25', '1k6', '2k', '2k5', '3k15', '4k', '5k', '6k3', '8k', '10k', '12k5', '16k']
-DELAY_SAMPLE_RATE = 48000   # guess: delay time in samples at 48 kHz (14 bits = 341 ms, the Qu's input delay)
 
 # dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}

@@ -266,7 +266,7 @@ const LAYERS = [
 // ---------- state ----------
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
-let PROC = { params: [], sections: [], geqBands: [], sampleRate: 48000, unlocked: false };
+let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
 let meterUi = {};   // ch -> [fn(l, r, pre)]
 let bus = null, layer = LAYERS[0];
 const touched = new Set();
@@ -644,7 +644,7 @@ const enumIdx = (d, v) => d.values ? d.values.indexOf(v) : v;
 function pval(d, v) {
   switch (d.scale) {
     case 'steps': return d.steps[stepIdx(d, v)] ?? Infinity;   // null = infinity (compressor ratio)
-    case 'lin': return d.min + v * (d.max - d.min) / 127;
+    case 'lin': return d.min + v * (d.max - d.min) / (d.top || 127);
     case 'bip': return Math.max(-d.max, Math.min(d.max, (v - 64) * d.max / 63));
     case 'log': return d.min * Math.pow(d.max / d.min, v / 127);
   }
@@ -653,7 +653,7 @@ function pval(d, v) {
 // display value -> raw 0-127 (inverse of pval)
 function pinv(d, x) {
   switch (d.scale) {
-    case 'lin': return (x - d.min) * 127 / (d.max - d.min);
+    case 'lin': return (x - d.min) * (d.top || 127) / (d.max - d.min);
     case 'bip': return 64 + x * 63 / d.max;
     case 'log': return 127 * Math.log(x / d.min) / Math.log(d.max / d.min);
     case 'steps': { const L = (w) => Math.log(w ?? 1e6); let b = 0; d.steps.forEach((w, i) => { if (Math.abs(L(w) - Math.log(x)) < Math.abs(L(d.steps[b]) - Math.log(x))) b = i; }); return stepRaw(d, b); }
@@ -666,7 +666,7 @@ function pfmt(d, v) {
   if (d.scale === 'steps') return d.labels[stepIdx(d, v)] + (d.unit ? ' ' + d.unit : '');
   const x = pval(d, v);
   if (d.unit === 'Hz') return x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 1 : 2) + ' kHz' : x.toFixed(0) + ' Hz';
-  if (d.unit === 'ms') return x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x < 1 ? (x * 1000).toFixed(0) + ' µs' : x.toFixed(x < 10 ? 1 : 0) + ' ms';
+  if (d.unit === 'ms') return x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x > 0 && x < 1 ? (x * 1000).toFixed(0) + ' µs' : x.toFixed(x < 10 ? 1 : 0) + ' ms';
   if (d.unit === 'oct') return x.toFixed(2) + ' oct';
   if (d.unit === 'dB') return (x > 0 && d.sign !== false ? '+' : '') + x.toFixed(1) + ' dB';
   return String(v);
@@ -675,7 +675,7 @@ function pfmt(d, v) {
 // write one processing value (and to the app-linked partner, as for the other controls)
 function psend(ch, d, v, vx) {
   if (!canWrite(d)) return;
-  v = Math.max(0, Math.min(127, Math.round(v)));
+  v = Math.max(0, Math.min(d.top || 127, Math.round(v)));
   for (const c of [ch, copyTo(ch)]) {
     if (c == null) continue;
     if (d.id === GEQ_ID) (state[c].geq = state[c].geq || {})[vx] = v; else state[c].p[d.id] = v;
@@ -738,7 +738,7 @@ function pknob(ch, d, label, opts = {}) {
   if (d.scale === 'steps') opts = { get: () => stepIdx(d, praw(ch, d)), put: (i) => psend(ch, d, stepRaw(d, i)),
     max: d.steps.length - 1, fmt: (i) => d.labels[i] + (d.unit ? ' ' + d.unit : ''), step: 0.15, ...opts };
   const get = opts.get || (() => praw(ch, d)), put = opts.put || ((v) => psend(ch, d, v));
-  const max = opts.max || 127, fmt = opts.fmt || ((v) => pfmt(d, v));
+  const max = opts.max || d.top || 127, fmt = opts.fmt || ((v) => pfmt(d, v));
   const draw = () => {
     const v = get(), a = -135 + v / max * 270, r = a * Math.PI / 180;
     val.setAttribute('d', `M8.1 27.9 A13 13 0 ${a > 45 ? 1 : 0} 1 ${(18 + 13 * Math.sin(r)).toFixed(2)} ${(18 - 13 * Math.cos(r)).toFixed(2)}`);
@@ -957,16 +957,13 @@ function secComp(c, body) {
   body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Ratio'), k('Attack'), k('Release'), k('Gain')));
 }
 function secDelay(c, body) {
-  const ch = c.ch, hiD = pdef('delay', 'Time (high)'), loD = pdef('delay', 'Time (low)');
-  const MAX = 16383, rate = PROC.sampleRate / 1000;
-  const get = () => (praw(ch, hiD) << 7) | praw(ch, loD);
-  const put = (smp) => { psend(ch, hiD, smp >> 7); psend(ch, loD, smp & 0x7F); };
-  const fmt = (smp) => (smp / rate).toFixed(1) + ' ms';
-  const input = el('input', 'msin'); input.type = 'number'; input.min = 0; input.max = (MAX / rate).toFixed(1); input.step = 0.1;
-  input.disabled = !canWrite(hiD);
-  const sync = () => { if (document.activeElement !== input) input.value = (get() / rate).toFixed(1); };
-  input.onchange = () => { const ms = Math.max(0, Math.min(MAX / rate, +input.value || 0)); put(Math.round(ms * rate)); sync(); };
-  const knobEl = pknob(ch, hiD, 'Time', { get, put, max: MAX, fmt, step: 40, wheel: 48, zero: 0, keys: [pk(ch, hiD), pk(ch, loD)], after: sync });
+  // time: raw 0-64 in steps of 85/64 ms (what MIDI carries; Qu-Pad can set finer times)
+  const ch = c.ch, d = pdef('delay', 'Time');
+  const input = el('input', 'msin'); input.type = 'number'; input.min = 0; input.max = d.max; input.step = (d.max / d.top).toFixed(2);
+  input.disabled = !canWrite(d);
+  const sync = () => { if (document.activeElement !== input) input.value = pval(d, praw(ch, d)).toFixed(1); };
+  input.onchange = () => { psend(ch, d, pinv(d, Math.max(0, Math.min(d.max, +input.value || 0)))); sync(); };
+  const knobEl = pknob(ch, d, 'Time', { step: 0.3, zero: 0, after: sync, fmt: (v) => pval(d, v).toFixed(1) + ' ms' });
   const ms = el('div'); ms.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:3px';
   ms.append(el('span', 'pl', 'Time (ms)'), input); ms.firstChild.style.cssText = 'font-size:10px;color:var(--dim)';
   sync();

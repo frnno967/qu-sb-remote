@@ -127,7 +127,9 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 - **Gate, verified:** In 0x46; Threshold 0x44 lin −72..+18 dB; Depth 0x45 lin 0..60 dB; Attack 0x41 log 50 µs..300 ms; Hold 0x43 log 10 ms..5 s; Release 0x42 log 10 ms..1 s. The earlier guesses were all right. Qu-Pad's gate screen has no other settings that travel over MIDI.
 - **Compressor, verified:** In 0x68; Type 0x61 (0 Manual Peak, 1 Manual RMS, 2 Auto Slow Opto, 3 Auto Punchbag); Soft Knee 0x64; Threshold 0x66 lin −46..+18 dB; Attack 0x62 log 0.3..300 ms; Release 0x63 log 100 ms..2 s; Gain 0x67 lin 0..18 dB. Ratio 0x65 is 17 fixed steps, raw = round(i·127/16): 1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.2, 4, 5, 6, 10, ∞ (`COMP_RATIOS`).
 - After each section, CH3 was written back over MIDI and a fresh snapshot matched the one before (user approved each write).
-- **Next with the same method:** delay, HPF polarity (0x6A) and GEQ (on a mix), then the unknown IDs (47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
+- **Delay, verified on an input** (Qu-Pad: CH3 page, Delay box): In is **0x6D**, Time is **0x6C** alone, raw 0–64 = 0–85.0 ms (≈1.33 ms per step; Qu-Pad sets finer times, which the mixer reports rounded). The old guess (0x6B in, 14-bit time in 6C/6D) was wrong. 0x6B is in every delay's sync but never changed: meaning unknown. Output delay is assumed to use the same scale (not checked).
+- **Polarity 0x6A, verified** (Qu-Pad: CH3 page, Input Source box).
+- **Next with the same method:** GEQ (on a mix), then the unknown IDs (6B, 47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
 
 ## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
 **Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.
