@@ -31,6 +31,13 @@
   .field input.num { width: 56px; }
   .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
   .btn:hover { border-color: var(--dim); }
+  .typable { cursor: text; border-radius: 3px; }
+  .typable:hover { outline: 1px dashed var(--dim); outline-offset: 1px; }
+  .typein { position: fixed; z-index: 1000; transform: translate(-50%, -50%); width: 78px; height: 26px; box-sizing: border-box;
+    padding: 0 6px; font: inherit; font-size: 13px; text-align: center; font-variant-numeric: tabular-nums;
+    background: #0a0b0c; color: var(--text); border: 1.5px solid var(--accent); border-radius: 5px; outline: none; box-shadow: 0 4px 16px #000a; }
+  .typein.bad { border-color: #ff4b4b; animation: typeshake .28s; }
+  @keyframes typeshake { 0%, 100% { margin-left: 0; } 25% { margin-left: -5px; } 75% { margin-left: 5px; } }
   .tbtn { padding: 5px 8px; min-width: 28px; font-size: 12px; line-height: 1; }
   .tbtn.rec { color: #ff5b5b; }
   .tbtn.flash { background: #2b6cff; border-color: #2b6cff; color: #fff; }
@@ -294,6 +301,18 @@ function toDb(v) {
   }
   return '+10';
 }
+// dB -> raw 0..127 (inverse of toDb). -Infinity = off (raw 0). null if outside the fader's range.
+const FADER_MIN_DB = LAW[0][1] - (LAW[0][0] - 1) * 3.5;   // raw 1 = -83.5 dB
+function fromDb(x) {
+  if (x === -Infinity) return 0;
+  if (!Number.isFinite(x) || x > 10 + 1e-9 || x < FADER_MIN_DB - 0.5) return null;
+  if (x < LAW[0][1]) return Math.max(1, Math.round(LAW[0][0] - (LAW[0][1] - x) / 3.5));
+  for (let i = 1; i < LAW.length; i++) {
+    const [v1, d1] = LAW[i], [v0, d0] = LAW[i - 1];
+    if (x <= d1) return Math.round(v0 + (x - d0) * (v1 - v0) / (d1 - d0));
+  }
+  return 0x7F;
+}
 const TICKS = [[0x7F,'+10'],[0x72,'+5'],[0x62,'0'],[0x4F,'−5'],[0x3F,'−10'],[0x2F,'−20'],[0x1F,'−30'],[0x10,'−40'],[0,'∞']];
 const ZERO_DB = 0x62;
 
@@ -495,6 +514,12 @@ function knob(g, c) {
   svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
   svg.addEventListener('wheel', (e) => { e.preventDefault(); setV(pget(c.ch, g) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
   if (g.zero != null) svg.addEventListener('dblclick', () => setV(g.zero));
+  typeIn(txt, {
+    unit: 'dB', range: `${g.min > 0 ? '+' : ''}${g.min} to +${g.max} dB`,
+    get: () => gainDb(g, pget(c.ch, g)).toFixed(0),
+    toRaw: (x) => (x < g.min - 1e-9 || x > g.max + 1e-9) ? null : gainVal(g, x),
+    apply: setV,
+  });
   // signal light from the post-preamp meter
   const led = wrap.querySelector('.led');
   (meterUi[c.ch] = meterUi[c.ch] || []).push((l, r, pre) => {
@@ -678,6 +703,11 @@ function strip(c, viaBus, isMaster) {
   };
   reg(valKey(c.ch), draw);
   requestAnimationFrame(draw); new ResizeObserver(draw).observe(f);
+  typeIn(db, {
+    unit: 'dB', range: `-inf, or ${FADER_MIN_DB.toFixed(0)} to +10 dB`,
+    get: () => { const t = toDb(getV(c.ch)); return t === '−∞' ? '-inf' : t.replace('+', ''); },
+    toRaw: fromDb, apply: (v) => setVal(v),
+  });
 
   const bars = [...f.querySelectorAll('.bar')].map(b => ({ cover: b.querySelector('i'), peak: b.querySelector('u'), shown: -90, pk: -90, pkT: 0 }));
   (meterUi[c.ch] = meterUi[c.ch] || []).push((l, r) => {
@@ -789,6 +819,81 @@ function psend(ch, d, v, vx) {
   }
 }
 
+// ---------- type-in values: click a dB / Hz / ms readout and enter a number ----------
+// Parse what the user typed for a value in `unit` ('dB', 'Hz', 'ms', 'oct', 'ratio').
+// Units are optional; '1.2k' / '1.2 kHz' (Hz only), '0.5 s' / '50 us' (ms only), '1/3' (oct),
+// '4:1' / 'inf' (ratio), '-inf' / 'off' (= -Infinity, faders). Returns null if it isn't usable.
+function parseEntry(str, unit) {
+  const s = String(str).trim().toLowerCase().replace(/[−–]/g, '-').replace(/,/g, '.').replace(/\s+/g, '');
+  if (s === '') return null;
+  if (/^(-inf(inity)?|-∞|off)$/.test(s)) return -Infinity;
+  if (/^(\+?inf(inity)?|∞)(:1)?$/.test(s)) return Infinity;
+  const frac = s.match(/^(\d+)\/(\d+)(oct)?$/);
+  if (frac) return unit === 'oct' && +frac[2] ? +frac[1] / +frac[2] : null;
+  const m = s.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(khz|k|hz|db|ms|s|us|µs|oct|:1)?$/);
+  if (!m) return null;
+  let x = parseFloat(m[1]);
+  const u = m[2] || '', need = { khz: 'Hz', k: 'Hz', hz: 'Hz', db: 'dB', ms: 'ms', s: 'ms', us: 'ms', 'µs': 'ms', oct: 'oct', ':1': 'ratio' }[u];
+  if (need && need !== unit) return null;            // wrong unit for this control
+  if (u === 'k' || u === 'khz' || u === 's') x *= 1000;
+  if (u === 'us' || u === 'µs') x /= 1000;
+  return Number.isFinite(x) ? x : null;
+}
+
+// Make `target` (a value readout) click-to-type. o = { unit, range (text for the hint),
+// get() -> starting text, toRaw(x) -> raw value or null if x isn't acceptable, apply(raw) }.
+let typeBox = null;
+function typeIn(target, o) {
+  target.classList.add('typable');
+  target.title = (target.title ? target.title + '\n' : '') + `Click to type a value (${o.range})`;
+  target.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (typeBox) typeBox.remove();
+    const r = target.getBoundingClientRect();
+    const inp = document.createElement('input'); typeBox = inp;
+    inp.className = 'typein'; inp.type = 'text'; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.value = o.get();
+    inp.title = `Type a value: ${o.range}. Enter to set, Esc to cancel.`;
+    Object.assign(inp.style, { left: r.left + r.width / 2 + 'px', top: r.top + r.height / 2 + 'px' });
+    document.body.appendChild(inp); inp.focus(); inp.select();
+    let done = false;
+    const close = () => { if (done) return; done = true; inp.remove(); if (typeBox === inp) typeBox = null; };
+    const commit = () => {
+      const x = parseEntry(inp.value, o.unit), raw = x == null ? null : o.toRaw(x);
+      if (raw == null) { inp.classList.remove('bad'); void inp.offsetWidth; inp.classList.add('bad'); return false; }
+      o.apply(raw); close(); return true;
+    };
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); commit(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
+    });
+    inp.addEventListener('input', () => inp.classList.remove('bad'));
+    inp.addEventListener('blur', () => { if (!done && (inp.dataset.cancel || !commit())) close(); });
+  });
+}
+// a scroll moves the readout out from under the box: cancel the edit
+document.addEventListener('scroll', () => { if (typeBox) { typeBox.dataset.cancel = '1'; typeBox.blur(); } }, true);
+
+// type-in settings for a processing parameter (lin / bip / log / steps scales)
+function pEntry(ch, d, vx) {
+  const unit = d.scale === 'steps' ? (d.unit === 'oct' ? 'oct' : 'ratio') : d.unit;
+  let lo, hi;
+  if (d.scale === 'bip') { lo = -d.max; hi = d.max; }
+  else if (d.scale === 'steps') { const n = d.steps.filter(x => x != null); lo = Math.min(...n); hi = Math.max(...n); }
+  else { lo = d.min; hi = d.max; }
+  const num = (x) => unit === 'Hz' && x >= 1000 ? +(x / 1000).toFixed(2) + 'k' : String(+x.toFixed(2));
+  const range = unit === 'ratio' ? `${lo}:1 to ${hi}:1, or inf` : `${num(lo)} to ${num(hi)} ${unit === 'Hz' ? 'Hz' : unit}`;
+  return {
+    unit, range,
+    get: () => { const x = pval(d, praw(ch, d, vx)); return Number.isFinite(x) ? String(+x.toFixed(unit === 'Hz' ? 0 : 2)) : 'inf'; },
+    toRaw: (x) => {
+      if (x === Infinity && unit === 'ratio' && d.steps.includes(null)) return stepRaw(d, d.steps.indexOf(null));
+      if (!Number.isFinite(x) || x < lo - 1e-9 || x > hi + 1e-9 || (d.scale === 'log' && x <= 0)) return null;
+      return Math.max(0, Math.min(d.top || 127, Math.round(pinv(d, x))));
+    },
+  };
+}
+
 // ---------- DCA / mute-group assignment dialog ----------
 const aui = {};                       // key `ch:dca|mg:grp` -> [redraw fn]
 let assignCh = null;
@@ -888,6 +993,7 @@ function pknob(ch, d, label, opts = {}) {
   svg.addEventListener('wheel', (e) => { e.preventDefault(); set(get() + (e.deltaY < 0 ? 1 : -1) * (opts.wheel || 1)); }, { passive: false });
   const zero = opts.zero ?? (d.scale === 'bip' ? 64 : null);
   if (zero != null) svg.addEventListener('dblclick', () => set(zero));
+  if (['lin', 'bip', 'log', 'steps'].includes(d.scale)) typeIn(pv, { ...pEntry(ch, d), apply: (raw) => psend(ch, d, raw) });
   return w;
 }
 
@@ -1140,6 +1246,7 @@ function secGeq(c, body) {
     r.oninput = () => psend(ch, d, +r.value, band);
     r.onpointerdown = () => touched.add(key); r.onpointerup = r.onpointercancel = () => setTimeout(() => touched.delete(key), 300);
     r.ondblclick = () => psend(ch, d, 64, band);
+    if (canWrite(d)) typeIn(v, { ...pEntry(ch, d, band), apply: (raw) => psend(ch, d, raw, band) });
     b.append(v, r, el('span', 'gl', lbl)); wrap.appendChild(b);
   });
   const flat = el('button', 'btn', 'Flat'); flat.disabled = !canWrite(d);

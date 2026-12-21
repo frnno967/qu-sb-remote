@@ -74,6 +74,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - Mutes are always the channel's own mute.
 - **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
   The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.
+- **Type a value:** click any dB, Hz or ms readout (fader/send level, gain or trim, every processing knob, GEQ bands) and type a number, then press Enter (Esc cancels). Units are optional: `3.1`, `-5`, `1.2k` or `1.2 kHz`, `250 Hz`, `0.5 s`, `50 us`, `1/3` (PEQ width), `4` or `inf` (ratio), `-inf` or `off` (fader). An entry that isn't a number, is out of range or has the wrong unit shakes red and isn't sent. The mixer works in 128 steps, so the value snaps to the nearest one (3.1 dB on a fader becomes +3.0).
 - **48V** switches immediately, without asking. Pull the fader down first to avoid a thump.
 - **Solo** works like PAFL on the desk. By default the Qu cancels the previous solo when you press a new one, and the app follows whatever the desk does.
 - **Link** (the chain button between two strips): linked pairs turn purple. The button shows and sets the **desk's own stereo link**, the same one as on the desk or in Qu-Pad, and it updates when someone changes it there.

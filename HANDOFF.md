@@ -161,6 +161,9 @@ Mono channels (all inputs, mono mixes 1–4) were drawing their single level int
 - **ON/OFF enable buttons:** section enable switches (HPF, Gate, PEQ, Comp, Delay, GEQ) read **ON** when engaged and **OFF** when not, instead of "In". Done in `ptoggle` for params named `In` with no explicit label; labelled toggles (e.g. Polarity "Ø Invert") unchanged.
 - **Equal-height boxes:** the PEQ row has class `eqrow` (`align-items: stretch`, inner `.prow` centred), so the PEQ enable box matches the band boxes (all 118 px in demo). Scoped to the PEQ row only.
 
+## Type-in values — added (2026-12-21)
+Click any dB / Hz / ms readout to type a value: fader & send levels (`.db`), gain/trim knobs, every numeric processing knob (`pknob` for lin/bip/log/steps scales: PEQ, HPF, gate, comp incl. ratio, delay), and GEQ band values. Generic helper `typeIn(target, {unit, range, get, toRaw, apply})` in `index.html` opens a floating `.typein` input over the readout; Enter commits, Esc cancels, blur commits if valid; a scroll cancels. `parseEntry(str, unit)` accepts optional units/shortcuts (`1.2k`, `kHz`, `0.5s`, `50us`, `1/3`, `4:1`, `inf`, `-inf`/`off`) and rejects a wrong unit for the control. Validation: out of range / unparseable → red shake, nothing sent. Ranges come from the PROC defs (`pEntry`), `gainCtl` min/max, and the fader law (`fromDb`, the new inverse of `toDb`: −∞ or −83.5…+10 dB). Values snap to the nearest 7-bit step (e.g. 3.1 dB → +3.0, 1.2 kHz → 1.18 kHz). Read-only controls aren't clickable. Demo-tested (valid + invalid entries for each kind).
+
 ## Input source selector added (2026-12-21)
 Each input's gain box has a small button cycling **Local → dSNAKE → USB** (NRPN 0x57 preamp source, 0x12 USB source, both VX 00; added to WRITABLE_PARAMS). The gain control already follows these. **Verified on the desk** (Input 3 preamp-source and USB-source toggles round-trip). dSNAKE pad (0x59) not surfaced (no stage box on this desk to test).
 
