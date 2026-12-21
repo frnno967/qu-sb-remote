@@ -1,0 +1,67 @@
+# Qu-SB Remote – handoff notes (2026-12-20)
+
+Paste this into a new Claude Code session to continue the work.
+
+## The project
+- A browser-based remote for an Allen & Heath **Qu-SB** mixer. It is **Python only** (standard library, Python 3.8+); the Node version was dropped.
+- The app runs on the user's **Ubuntu** computer, which is on **Wi-Fi**. The code lives there in `~/Downloads/qu-sb-remote/`.
+- Files:
+  - `server.py`: web server, WebSocket bridge and settings
+  - `qu_protocol.py`: Qu MIDI protocol
+  - `discovery.py`: finds mixers on the network
+  - `public/index.html`: the whole UI
+  - `mock_mixer.py`: simulated mixer (`--demo`)
+  - `qu_probe.py`: read-only test against a real mixer
+  - `linux_launcher.py`: Linux app-menu launcher
+- The app, launcher, auto-exit and network discovery all work.
+
+## The mixer
+- Qu-SB at **192.168.0.163**, firmware **1.97**, MIDI channel **1**. It is on an **unmanaged switch**, and the user's **Mac** is wired to the same switch.
+- **Inputs 1+2 are stereo-linked on the desk:** their pans mirror and phantom power follows the link.
+- The MIDI-over-TCP port is **51325**, and the mixer accepts **only one** client there. Close the Qu-SB Remote app before running any probe. Qu-Pad uses its own connection and can run alongside.
+
+## User preferences
+- **No confirmation prompts for phantom power.**
+- **Ask before sending anything that changes settings on the mixer.** Read-only captures and requests are fine.
+
+## Done so far
+1. **Fixed the meter decoding in `qu_protocol.py`.** This was checked against a real capture and then in the app by the user ("meters looked good").
+   - Each meter value is a 16-bit **little-endian** number, stored with 7-in-8 packing (MSB-first bit order). dB = (value − 0x8000) / 256, and silence reads −110 dB. The old code read the values as big-endian.
+   - Each block holds 790 values. Every channel has 10 meters. A stereo channel sends a **10-value L block followed by a 10-value R block**, not interleaved L/R pairs; the old code assumed interleaved.
+   - The block order was already right:
+
+     | Values | Contents |
+     |---|---|
+     | 0–239 | Inputs 1–24 |
+     | 240–299 | ST 1–3 |
+     | 300–319 | Two blocks the app doesn't use |
+     | 320–399 | Inputs 25–32 |
+     | 400–439 | Mixes 1–4 |
+     | 440–519 | Mixes 5-6, 7-8, 9-10 and Main LR (LR confirmed at 500) |
+     | 520–599 | Groups |
+     | 600–639 | Matrix |
+     | 640 and up | Outputs, a 31-band RTA and other meters the app doesn't use |
+
+   - `mock_mixer.py` and the README were updated to match. A&H's protocol PDF couldn't be downloaded (HTTP 403), so each meter's exact meaning within a block is inferred from measurements.
+2. **Removed the phantom power (48V) confirmation** from `public/index.html` and updated the README.
+3. **Showed that the desk link is not in the MIDI protocol.**
+   - Toggling the 1+2 link in Qu-Pad makes the mixer re-send channel 2's settings and then its full state, about 2,450 NRPN messages each time.
+   - The burst is **byte-for-byte identical for unlink and re-link**.
+   - Full state snapshots before and after are identical: no NRPN, note or SysEx message carries the link state.
+   - Changing gain on the linked pair is reported as identical messages for both channels (0x20 and 0x21).
+   - **Conclusion:** the app's link button (which only copies changes made from the app) can't show or control the desk link over MIDI.
+
+4. **Found Qu-Pad's link message and added real desk-link control to the app** (2026-12-21).
+   - Captured Qu-Pad over USB with `rvictl` (needed Xcode 16.4 from developer.apple.com, because the Mac runs macOS 15.5; `rvictl` is at `/Library/Apple/usr/bin/rvictl`, and `com.apple.rpmuxd` had to be loaded with launchctl first). Internet Sharing did not work: Qu-Pad loses the connection behind NAT.
+   - Qu-Pad protocol: TCP **51326**. Messages are `7F`, type, length (LE16), payload; the mixer also sends 9-byte `F7 …` messages.
+     - Hello `7F 00` + client UDP port (LE16); the mixer replies with its own UDP port (it varies: 49152, 49153).
+     - Request `7F 04 <id> 00`; id `02` returns `7F 06`, the full-state dump (25,888 bytes): a 192-byte header, then a 192-byte record per input. **Byte 0 of a record = 1 when that input is linked.**
+     - Link: `7F 09 0A 00 <a> <b> <on> 00 00 00 FF FF FF FF` (a, b zero-based, a even). The mixer echoes `00 <b> <on> …`, then sends `F7 22 15 26/10 02 <b> FF <on> 00`.
+     - Heartbeat: UDP `7F 25 00 00` to the mixer's UDP port every second, or the mixer closes TCP after ~6 s. The mixer streams meters to the client UDP port (~150 packets/s), which the app leaves unread.
+   - Tested on the real desk: linking and unlinking 7+8 worked (user approved). The link state reads back correctly.
+   - `qu_link.py` (new): `DeskLink` asyncio class plus a CLI. `server.py` connects it alongside MIDI; the link button uses the desk link (`linkMode: 'desk'`) and falls back to the old app-only link when it can't connect (demo). The app-side copying of fader/gain/mute to the partner stays in place in both modes. README updated.
+   - Server end-to-end check (read-only) reported 1+2 as a desk link. **Not yet done:** the user clicking the link button in the app against the real desk, and copying the updated files to the Ubuntu computer.
+
+## Remaining
+- Copy `server.py`, `qu_link.py`, `public/index.html` and `README.md` to `~/Downloads/qu-sb-remote/` on Ubuntu and test the link button there.
+- Possibly: simulate the desk link in `mock_mixer.py` for `--demo`.

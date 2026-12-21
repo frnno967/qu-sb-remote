@@ -1,0 +1,340 @@
+"""Allen & Heath Qu-series MIDI-over-TCP protocol (Qu firmware V1.9+), asyncio, stdlib only.
+
+Works with Qu-SB, Qu-Pac, Qu-16/24/32. Port 51325, one TCP client at a time.
+"""
+import asyncio
+
+SYSEX_PREFIX = [0xF0, 0x00, 0x00, 0x1A, 0x50, 0x11, 0x01, 0x00]
+MODELS = {1: 'Qu-16', 2: 'Qu-24', 3: 'Qu-32', 4: 'Qu-Pac', 5: 'Qu-SB'}
+
+CHANNELS = []
+def _add(ch, label, kind): CHANNELS.append({'ch': ch, 'label': label, 'kind': kind})
+for i in range(32): _add(0x20 + i, f'Ip {i + 1}', 'input')
+for i in range(3): _add(0x40 + i, f'ST {i + 1}', 'stereo')
+for i in range(4): _add(0x08 + i, f'FX Ret {i + 1}', 'fxret')
+_add(0x67, 'Main LR', 'main')
+for i in range(4): _add(0x60 + i, f'Mix {i + 1}', 'mix')
+_add(0x64, 'Mix 5-6', 'mix'); _add(0x65, 'Mix 7-8', 'mix'); _add(0x66, 'Mix 9-10', 'mix')
+for i in range(4): _add(0x68 + i, f'Grp {i * 2 + 1}-{i * 2 + 2}', 'group')
+_add(0x6C, 'Mtx 1-2', 'matrix'); _add(0x6D, 'Mtx 3-4', 'matrix')
+for i in range(4): _add(0x00 + i, f'FX Send {i + 1}', 'fxsend')
+for i in range(4): _add(0x10 + i, f'DCA {i + 1}', 'dca')
+for i in range(4): _add(0x50 + i, f'Mute Grp {i + 1}', 'mutegroup')
+
+# Destination buses for "sends on faders": vx = send index (NRPN ID 0x20), panVx = pan index (ID 0x16).
+BUSES = [
+    {'id': 'LR', 'label': 'Main LR', 'master': 0x67, 'vx': None, 'panVx': 0x07},
+    {'id': 'M1', 'label': 'Mix 1', 'master': 0x60, 'vx': 0x00},
+    {'id': 'M2', 'label': 'Mix 2', 'master': 0x61, 'vx': 0x01},
+    {'id': 'M3', 'label': 'Mix 3', 'master': 0x62, 'vx': 0x02},
+    {'id': 'M4', 'label': 'Mix 4', 'master': 0x63, 'vx': 0x03},
+    {'id': 'M56', 'label': 'Mix 5-6', 'master': 0x64, 'vx': 0x04, 'panVx': 0x04},
+    {'id': 'M78', 'label': 'Mix 7-8', 'master': 0x65, 'vx': 0x05, 'panVx': 0x05},
+    {'id': 'M910', 'label': 'Mix 9-10', 'master': 0x66, 'vx': 0x06, 'panVx': 0x06},
+    {'id': 'G12', 'label': 'Grp 1-2', 'master': 0x68, 'vx': 0x08, 'panVx': 0x08},
+    {'id': 'G34', 'label': 'Grp 3-4', 'master': 0x69, 'vx': 0x09, 'panVx': 0x09},
+    {'id': 'G56', 'label': 'Grp 5-6', 'master': 0x6A, 'vx': 0x0A, 'panVx': 0x0A},
+    {'id': 'G78', 'label': 'Grp 7-8', 'master': 0x6B, 'vx': 0x0B, 'panVx': 0x0B},
+    {'id': 'FX1', 'label': 'FX 1', 'master': 0x00, 'vx': 0x10},
+    {'id': 'FX2', 'label': 'FX 2', 'master': 0x01, 'vx': 0x11},
+    {'id': 'FX3', 'label': 'FX 3', 'master': 0x02, 'vx': 0x12},
+    {'id': 'FX4', 'label': 'FX 4', 'master': 0x03, 'vx': 0x13},
+]
+
+
+def blank_state():
+    return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}} for c in CHANNELS}
+
+
+# Per-channel parameters kept in state[ch]['p'][id] (NRPN parameter IDs from the Qu MIDI protocol)
+CH_PARAMS = {
+    0x19: 'local gain',     # VA 00-7F = -5..+60 dB, VX 07
+    0x69: 'local 48V',      # 0 off / 1 on, VX 07
+    0x57: 'preamp source',  # 0 local / 1 dSNAKE
+    0x12: 'USB source',     # 0 preamp / 1 USB
+    0x5D: 'dSNAKE patch',   # VA = dSNAKE socket feeding this channel (sent by the mixer only)
+    0x52: 'trim',           # USB-source trim, 00-7F = -24..+24 dB, 40 = 0 dB
+    0x54: 'stereo trim',    # ST1-3 trim, same range
+    0x51: 'PAFL (solo)',    # 0 off / 1 on, VX 07 (the mixer reports changes, e.g. when another solo cancels it)
+}
+# dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
+DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
+WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51}
+
+
+# ---------- meters ----------
+def unpack_7in8(data):
+    """Undo the Qu's 7-bit packing: each group of 8 MIDI bytes starts with a byte holding the
+    top bits of the next 7. Returns the 8-bit bytes."""
+    out = bytearray()
+    for g in range(0, len(data), 8):
+        grp = data[g:g + 8]
+        msb = grp[0]
+        for j, b in enumerate(grp[1:]):
+            out.append(b | (0x80 if msb & (1 << (6 - j)) else 0))
+    return out
+
+
+def pack_7in8(raw):
+    """Inverse of unpack_7in8 (used by the simulated mixer)."""
+    out = []
+    for g in range(0, len(raw), 7):
+        grp = raw[g:g + 7]
+        out.append(sum(1 << (6 - j) for j, b in enumerate(grp) if b & 0x80))
+        out += [b & 0x7F for b in grp]
+    return out
+
+
+def meter_values(data):
+    """Meter payload -> list of dB values (16-bit little-endian, 7Q8 fixed point, 0x8000 offset).
+    Byte order confirmed on a real Qu-SB (fw 1.97): silence reads -110 dB."""
+    raw = unpack_7in8(data)
+    return [(int.from_bytes(raw[k:k + 2], 'little') - 0x8000) / 256 for k in range(0, len(raw) - 1, 2)]
+
+
+# Qu-32 / Qu-Pac / Qu-SB meter block layout, checked against a real Qu-SB (fw 1.97, 790 values per block).
+# Every channel has a block of 10 meters; a stereo channel has a block for L followed by a block for R.
+# Input block, as measured: 0-3 preamp..pre-dynamics (equal with flat processing), 4-5 after processing,
+# 6 post-fader/pan, 7-9 gate/compressor status (about 0 dB when idle).
+# Mix/LR block: 0 is silent on Main LR, 1-6 carry the bus signal.
+# After the matrix (from value 640) come outputs, a 31-band RTA and other meters the app doesn't use.
+IN_METER = 3      # input block: pre-fader channel signal (what the desk's strip meter shows)
+PRE_METER = 0     # input block: post-preamp, used for the gain-staging light
+MIX_METER = 5     # mix block: bus signal
+METER_LAYOUT = [
+    ('in', list(range(0x20, 0x38)), 10),       # inputs 1-24              (values 0-239)
+    ('st_in', [0x40, 0x41, 0x42], 20),          # ST 1-3, L then R         (240-299)
+    ('skip', [None], 20),                       # two blocks the app doesn't show (300-319)
+    ('in', list(range(0x38, 0x40)), 10),        # inputs 25-32             (320-399)
+    ('mix', [0x60, 0x61, 0x62, 0x63], 10),      # mono mixes 1-4           (400-439)
+    ('st_mix', [0x64, 0x65, 0x66, 0x67], 20),   # mixes 5-6, 7-8, 9-10, Main LR (440-519; LR confirmed at 500)
+    ('st_mix', [0x68, 0x69, 0x6A, 0x6B], 20),   # groups                   (520-599)
+    ('st_mix', [0x6C, 0x6D], 20),               # matrix                   (600-639)
+]
+
+
+def map_meters(values):
+    """dB value list -> {ch: (left, right, preamp)}. Stereo: L block (10) then R block (10)."""
+    out, pos, n = {}, 0, len(values)
+    for kind, chans, size in METER_LAYOUT:
+        for ch in chans:
+            if pos + size > n:
+                return out
+            if kind == 'in':
+                v = values[pos + IN_METER]; out[ch] = (v, v, values[pos + PRE_METER])
+            elif kind == 'st_in':
+                out[ch] = (values[pos + IN_METER], values[pos + 10 + IN_METER],
+                           max(values[pos + PRE_METER], values[pos + 10 + PRE_METER]))
+            elif kind == 'mix':
+                v = values[pos + MIX_METER]; out[ch] = (v, v, v)
+            elif kind == 'st_mix':
+                l, r = values[pos + MIX_METER], values[pos + 10 + MIX_METER]
+                out[ch] = (l, r, max(l, r))
+            pos += size
+    return out
+
+
+class MidiParser:
+    """Splits a raw MIDI byte stream into (status, data) messages and SysEx blocks.
+    Handles running status and drops realtime bytes such as 0xFE active sensing."""
+    def __init__(self, on_msg, on_sysex):
+        self.on_msg, self.on_sysex = on_msg, on_sysex
+        self.status, self.data, self.sysex = 0, [], None
+
+    def feed(self, buf):
+        for b in buf:
+            if b >= 0xF8:
+                continue
+            if b == 0xF0:
+                self.sysex = [b]; continue
+            if self.sysex is not None:
+                self.sysex.append(b)
+                if b == 0xF7:
+                    s, self.sysex = self.sysex, None
+                    self.on_sysex(s)
+                elif len(self.sysex) > 65536:
+                    self.sysex = None
+                continue
+            if b & 0x80:
+                self.status, self.data = b, []; continue
+            if not self.status:
+                continue
+            self.data.append(b)
+            need = 1 if (self.status & 0xF0) in (0xC0, 0xD0) else 2
+            if len(self.data) == need:
+                d, self.data = self.data, []
+                self.on_msg(self.status, d)
+
+
+class QuMixer:
+    def __init__(self, host='', port=51325):
+        self.host, self.port = host, port
+        self.n = 0                      # Qu MIDI channel 0-15, learned from the mixer
+        self.state = blank_state()
+        self.ds = {i: {} for i in DS_PARAMS}
+        self.box = None
+        self.info = {'connected': False, 'synced': False, 'model': None, 'firmware': None, 'error': None}
+        self._listeners = {}
+        self._writer = None
+        self._task = None
+        self._nrpn = {}
+        self._parser = MidiParser(self._on_msg, self._on_sysex)
+
+    # ---- tiny event emitter ----
+    def on(self, event, fn): self._listeners.setdefault(event, []).append(fn)
+    def _emit(self, event, *a):
+        for fn in self._listeners.get(event, []): fn(*a)
+
+    def _set_info(self, **patch):
+        self.info.update(patch); self._emit('info', self.info)
+
+    # ---- connection ----
+    def connect(self, host=None):
+        if host is not None: self.host = host
+        self.disconnect(silent=True)
+        if self.host:
+            self._task = asyncio.ensure_future(self._run())
+
+    def disconnect(self, silent=False):
+        if self._task: self._task.cancel(); self._task = None
+        if self._writer: self._writer.close(); self._writer = None
+        if not silent: self._set_info(connected=False, synced=False)
+
+    async def _run(self):
+        while True:
+            keepalive = None
+            try:
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), 5)
+                sock = writer.get_extra_info('socket')
+                if sock is not None:
+                    import socket; sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                self._writer = writer
+                self.state = blank_state()
+                self.ds = {i: {} for i in DS_PARAMS}
+                self._set_info(connected=True, synced=False, error=None)
+                self._emit('reset')
+                self._write([0xFE])
+                # Get System State, all-call, flag 1 = full parameter sync (Qu-Pad style)
+                self._write(SYSEX_PREFIX + [0x7F, 0x10, 0x01, 0xF7])
+                keepalive = asyncio.ensure_future(self._keepalive())
+                while True:
+                    data = await reader.read(4096)
+                    if not data: break
+                    self._parser.feed(data)
+                self._set_info(error='Mixer closed the connection')
+            except asyncio.CancelledError:
+                if keepalive: keepalive.cancel()
+                raise
+            except Exception as e:
+                self._set_info(error=str(e) or type(e).__name__)
+            if keepalive: keepalive.cancel()
+            self._writer = None
+            self._set_info(connected=False, synced=False)
+            await asyncio.sleep(3)
+
+    async def _keepalive(self):
+        # The Qu drops idle connections (5 s in sync mode, 12 s otherwise).
+        tick = 0
+        while True:
+            await asyncio.sleep(1)
+            self._write([0xFE])
+            tick += 1
+            if self.info.get('synced') and tick % 5 == 0:
+                self.meters_on()          # harmless to repeat; keeps meters flowing
+
+    def meters_on(self, on=True):
+        self._write(SYSEX_PREFIX + [self.n, 0x12, 1 if on else 0, 0xF7])
+
+    def _write(self, data):
+        if self._writer and not self._writer.is_closing():
+            self._writer.write(bytes(data))
+
+    # ---- outgoing commands (also update local state) ----
+    def _nrpn_out(self, ch, pid, va, vx):
+        b = 0xB0 | self.n
+        self._write([b, 0x63, ch, b, 0x62, pid, b, 0x06, va & 0x7F, b, 0x26, vx & 0x7F])
+
+    def set_fader(self, ch, v): self._nrpn_out(ch, 0x17, v, 0x07); self._apply(ch, 'fader', v)
+    def set_send(self, ch, vx, v): self._nrpn_out(ch, 0x20, v, vx); self._apply(ch, 'send', v, vx)
+    def set_pan(self, ch, vx, v): self._nrpn_out(ch, 0x16, v, vx); self._apply(ch, 'pan', v, vx)
+
+    def set_param(self, ch, pid, va, vx):
+        if pid not in WRITABLE_PARAMS: return
+        self._nrpn_out(ch, pid, va, vx)
+        self._apply_param(ch, pid, va, vx)
+
+    def _apply_param(self, ch, pid, va, vx):
+        if pid in DS_PARAMS:
+            self.ds[pid][vx] = va
+            self._emit('ds', {'id': pid, 'vx': vx, 'val': va})
+        elif pid in CH_PARAMS:
+            self._apply(ch, 'p', va, pid)
+
+    def set_mute(self, ch, on):
+        b = 0x90 | self.n
+        self._write([b, ch, 0x7F if on else 0x3F, b, ch, 0x00])
+        self._apply(ch, 'mute', bool(on))
+
+    def set_name(self, ch, name):
+        clean = ''.join(c for c in str(name) if 0x20 <= ord(c) <= 0x7E)[:6]
+        self._write(SYSEX_PREFIX + [self.n, 0x03, ch] + list(clean.encode('ascii')) + [0xF7])
+        self._apply(ch, 'name', clean)
+
+    def recall_scene(self, num):
+        ss = max(0, min(99, int(num) - 1))
+        b = 0xB0 | self.n
+        self._write([b, 0x00, 0x00, b, 0x20, 0x00, 0xC0 | self.n, ss])
+        self._emit('scene', num)
+
+    async def request_names(self):
+        for c in CHANNELS:
+            if c['kind'] == 'mutegroup': continue
+            self._write(SYSEX_PREFIX + [self.n, 0x01, c['ch'], 0xF7])
+            await asyncio.sleep(0.015)
+
+    def _apply(self, ch, key, val, sub=None):
+        c = self.state.get(ch)
+        if c is None: return
+        if sub is None: c[key] = val
+        else: c[key][sub] = val
+        self._emit('update', {'ch': ch, 'key': key, 'val': val, 'sub': sub})
+
+    # ---- incoming ----
+    def _on_msg(self, status, d):
+        hi, chn = status & 0xF0, status & 0x0F
+        if chn != self.n: return
+        if hi == 0x90:
+            ch, vel = d
+            if vel: self._apply(ch, 'mute', vel >= 0x40)
+        elif hi == 0xB0:
+            acc = self._nrpn.setdefault(chn, {})
+            cc, v = d
+            if cc == 0x63: acc['ch'] = v
+            elif cc == 0x62: acc['id'] = v
+            elif cc == 0x06: acc['va'] = v
+            elif cc == 0x26 and 'ch' in acc and 'id' in acc and 'va' in acc:
+                ch, pid, va = acc['ch'], acc['id'], acc['va']
+                if pid == 0x17: self._apply(ch, 'fader', va)
+                elif pid == 0x20: self._apply(ch, 'send', va, v)
+                elif pid == 0x16: self._apply(ch, 'pan', va, v)
+                elif pid in CH_PARAMS or pid in DS_PARAMS: self._apply_param(ch, pid, va, v)
+        elif hi == 0xC0:
+            self._emit('scene', d[0] + 1)
+
+    def _on_sysex(self, s):
+        if len(s) < 10 or s[1:8] != SYSEX_PREFIX[1:8]: return
+        cmd = s[9]
+        if cmd == 0x11 and len(s) >= 14:
+            if s[8] <= 0x0F: self.n = s[8]
+            self.box = s[10]
+            self._set_info(model=MODELS.get(s[10], f'Qu (id {s[10]})'), firmware=f'{s[11]}.{s[12]}', midiChannel=self.n + 1)
+        elif cmd == 0x14:
+            self._set_info(synced=True)
+            asyncio.ensure_future(self.request_names())
+            if self.box in (3, 4, 5):   # meter layout known for Qu-32 / Qu-Pac / Qu-SB
+                self.meters_on()
+        elif cmd == 0x13 and self.box in (3, 4, 5):
+            self._emit('meters', map_meters(meter_values(s[10:-1])))
+        elif cmd == 0x02 and len(s) >= 12:
+            name = bytes(s[11:-1]).decode('ascii', 'replace').replace('\0', '').strip()
+            self._apply(s[10], 'name', name)

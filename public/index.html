@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#121416">
+<title>Qu-SB Remote</title>
+<style>
+  :root {
+    --bg: #121416; --panel: #1b1e21; --panel2: #24282c; --line: #33383d;
+    --text: #e8eaec; --dim: #8b939b; --accent: #4fb3ff; --mute: #ff4b4b; --ok: #3ddc84; --warn: #ffb020;
+    --strip-w: 74px;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.3 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-user-select: none; user-select: none; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .brand { font-weight: 700; letter-spacing: .04em; }
+  .brand span { color: var(--accent); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: var(--panel2); color: var(--dim); white-space: nowrap; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--mute); }
+  .pill.on i { background: var(--ok); } .pill.wait i { background: var(--warn); }
+  .grow { flex: 1; }
+  .field { display: flex; gap: 6px; align-items: center; }
+  .field input { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 140px; }
+  .field input.num { width: 56px; }
+  .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  .btn:hover { border-color: var(--dim); }
+  .btn.primary { background: var(--accent); color: #001424; border-color: var(--accent); font-weight: 600; }
+
+  nav { display: flex; gap: 6px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  nav .sep { flex: none; width: 1px; align-self: stretch; background: var(--line); margin: 2px 4px; }
+  @media (min-width: 701px) { nav { flex-wrap: wrap; row-gap: 6px; } }
+  .btn.quit { padding: 5px 9px; color: var(--dim); }
+  .btn.quit:hover { color: var(--mute); border-color: var(--mute); }
+  #stopped { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; z-index: 20; color: var(--dim); line-height: 1.6; }
+  #stopped b { color: var(--text); font-size: 16px; }
+  nav .lbl { color: var(--dim); align-self: center; margin-right: 4px; white-space: nowrap; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+  .tab { flex: none; padding: 5px 10px; border-radius: 6px; background: var(--panel2); border: 1px solid transparent; cursor: pointer; white-space: nowrap; }
+  .tab.active { border-color: var(--bus, var(--accent)); color: var(--bus, var(--accent)); background: color-mix(in srgb, var(--bus, var(--accent)) 14%, var(--panel2)); }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  #strips { flex: 1; display: flex; gap: 2px; padding: 8px; overflow-x: auto; overflow-y: hidden; }
+  #master { flex: none; padding: 8px; border-left: 2px solid var(--line); background: var(--panel); display: flex; }
+
+  .strip { flex: none; width: var(--strip-w); background: var(--panel); border-radius: 8px; display: flex; flex-direction: column; align-items: center; padding: 6px 4px; gap: 6px; border-top: 3px solid var(--kind, var(--line)); }
+  .strip.input { --kind: #4f6b85; } .strip.stereo { --kind: #7a5fb0; } .strip.fxret { --kind: #2f9c8a; }
+  .strip.main { --kind: #d0d4d8; } .strip.mix { --kind: #c9822e; } .strip.group { --kind: #b04f7a; } .strip.matrix { --kind: #8a8f2f; }
+  .strip.fxsend { --kind: #2f9c8a; } .strip.dca { --kind: #d6c34a; } .strip.mutegroup { --kind: #ff4b4b; }
+  .name { width: 100%; text-align: center; font-weight: 600; padding: 4px 2px; border-radius: 4px; background: var(--panel2); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .name:hover { outline: 1px solid var(--line); }
+  .sub { font-size: 10px; color: var(--dim); text-align: center; white-space: nowrap; }
+  .pan { width: 100%; height: 20px; }
+  .pan input { width: 100%; margin: 0; accent-color: var(--accent); }
+  .panval { font-size: 10px; color: var(--dim); text-align: center; height: 12px; }
+  .strip { position: relative; }
+  .btns { display: flex; gap: 3px; width: 100%; }
+  .mute, .solo { flex: 1; min-width: 0; padding: 7px 0; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); cursor: pointer; font-weight: 700; font-size: 9.5px; letter-spacing: .02em; color: var(--dim); }
+  .mute.on { background: var(--mute); border-color: var(--mute); color: #fff; box-shadow: 0 0 12px rgba(255,75,75,.45); }
+  .solo.on { background: #ffc531; border-color: #ffc531; color: #241a00; box-shadow: 0 0 12px rgba(255,197,49,.45); }
+
+  .gainbox { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .gain { position: relative; display: flex; flex-direction: column; align-items: center; width: 100%; }
+  .knob { width: 38px; height: 38px; cursor: ns-resize; touch-action: none; }
+  .knob .trk { fill: none; stroke: #0a0b0c; stroke-width: 4; stroke-linecap: round; }
+  .knob .val { fill: none; stroke: #e0a040; stroke-width: 4; stroke-linecap: round; }
+  .knob .ptr { stroke: var(--text); stroke-width: 2; stroke-linecap: round; }
+  .gv { font-size: 10px; text-align: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .gv .gl { display: block; color: var(--dim); font-size: 9px; }
+  .led { position: absolute; top: 2px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: #2a2e32; }
+  .led.grn { background: #3ddc84; } .led.yel { background: #ffc531; } .led.red { background: #ff4b4b; box-shadow: 0 0 6px #ff4b4b; }
+  .p48 { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 10px; font-weight: 700; cursor: pointer; }
+  .p48.on { background: #b5341f; border-color: #e0553c; color: #fff; }
+  .p48.none { visibility: hidden; border: 0; height: 21px; }
+
+  .lnk { position: absolute; top: 30px; right: -12px; z-index: 2; width: 22px; height: 22px; padding: 3px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); cursor: pointer; }
+  .lnk svg { width: 100%; height: 100%; fill: none; stroke: var(--dim); stroke-width: 2.2; stroke-linecap: round; }
+  .lnk.on { background: #7c5cff; border-color: #7c5cff; } .lnk.on svg { stroke: #fff; }
+  .strip.lk-l, .strip.lk-r { --kind: #7c5cff; background: color-mix(in srgb, #7c5cff 9%, var(--panel)); }
+  .strip.lk-l { border-top-right-radius: 0; } .strip.lk-r { border-top-left-radius: 0; }
+
+  .fader .meter { position: absolute; top: 14px; bottom: 14px; right: 6px; width: 9px; display: flex; gap: 1px; pointer-events: none; }
+  .fader .bar { position: relative; flex: 1; border-radius: 1px; overflow: hidden;
+    background: linear-gradient(to top, #2fbf71 0%, #3ddc84 70%, #d8e23a 77%, #ffc531 88%, #ff4b4b 95%); }
+  .fader .bar i { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #0d0f11; }
+  .fader .bar u { position: absolute; left: 0; right: 0; height: 2px; background: #e8eaec; opacity: 0; }
+  .fader .bar u.clip { background: #ff4b4b; }
+
+  .fader { position: relative; flex: 1; width: 100%; min-height: 120px; touch-action: none; cursor: ns-resize; }
+  .fader .slot { position: absolute; left: 50%; top: 14px; bottom: 14px; width: 6px; transform: translateX(-50%); background: #0a0b0c; border-radius: 3px; box-shadow: inset 0 0 0 1px #000; }
+  .fader .fill { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bus, var(--accent)); border-radius: 3px; opacity: .55; }
+  .fader .ticks { position: absolute; left: 4px; top: 14px; bottom: 14px; width: 16px; font-size: 8px; color: var(--dim); pointer-events: none; }
+  .fader .ticks b { position: absolute; left: 0; transform: translateY(50%); font-weight: 400; }
+  .fader .ticks b.zero { color: var(--text); }
+  .fader .cap { position: absolute; left: 50%; width: 44px; height: 28px; transform: translate(-50%, 50%); border-radius: 4px;
+    background: linear-gradient(#5a6067, #3a3f44 45%, #e7e9eb 47%, #e7e9eb 53%, #3a3f44 55%, #2c3034); box-shadow: 0 2px 6px rgba(0,0,0,.6); pointer-events: none; }
+  .fader.dragging .cap { outline: 2px solid var(--bus, var(--accent)); }
+  .db { font-variant-numeric: tabular-nums; font-size: 12px; text-align: center; padding: 2px 0; width: 100%; background: #0a0b0c; border-radius: 4px; }
+  .hidden { visibility: hidden; }
+  .empty { color: var(--dim); padding: 40px; text-align: center; width: 100%; }
+
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  .demo-badge { background: var(--warn); color: #000; padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+  #picker { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .dlg { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(520px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .dlg-head { display: flex; align-items: center; padding: 14px 16px 6px; }
+  .dlg-head h2 { margin: 0; font-size: 16px; flex: 1; }
+  .x { background: none; border: 0; font-size: 16px; color: var(--dim); cursor: pointer; padding: 4px 8px; }
+  .scanstatus { padding: 0 16px 10px; color: var(--dim); display: flex; align-items: center; gap: 8px; min-height: 26px; }
+  .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #mixList { overflow-y: auto; padding: 0 12px; display: flex; flex-direction: column; gap: 6px; }
+  .mixer-item { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; padding: 12px 14px; border-radius: 8px; background: var(--panel2); border: 1px solid var(--line); cursor: pointer; }
+  .mixer-item:hover { border-color: var(--accent); }
+  .mixer-item.current { border-color: var(--ok); }
+  .mixer-item .ic { width: 34px; height: 34px; border-radius: 8px; background: var(--bg); display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--accent); flex: none; }
+  .mixer-item .t1 { font-weight: 600; }
+  .mixer-item .t2 { color: var(--dim); font-size: 12px; }
+  .mixer-item .tag { margin-left: auto; font-size: 11px; color: var(--ok); white-space: nowrap; }
+  .nofind { color: var(--dim); padding: 8px 4px; line-height: 1.5; }
+  .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); margin-top: 12px; flex-wrap: wrap; }
+  @media (max-width: 700px) { :root { --strip-w: 64px; } .fader .cap { width: 38px; } header { gap: 6px; } .field input { width: 110px; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">Qu-SB <span>Remote</span></div>
+    <span id="demo" class="demo-badge" hidden>DEMO</span>
+    <div id="status" class="pill"><i></i><span>Not connected</span></div>
+    <div class="grow"></div>
+    <button class="btn" id="mixerBtn" title="Find or change mixer">Find mixer…</button>
+    <div class="field">
+      <span style="color:var(--dim)">Scene</span>
+      <input id="sceneNum" class="num" type="number" min="1" max="100" value="1">
+      <button class="btn" id="sceneBtn">Recall</button>
+    </div>
+    <button class="btn quit" id="quitBtn" title="Quit Qu-SB Remote">⏻</button>
+  </header>
+  <nav id="busNav"><span class="lbl" title="Main LR = channel levels; any other bus = that bus's send levels">Faders</span></nav>
+  <nav id="layerNav"><span class="lbl">Layer</span></nav>
+  <main>
+    <div id="strips"></div>
+    <div id="master"></div>
+  </main>
+</div>
+<div id="toast"></div>
+<div id="stopped" hidden><div><b>Qu-SB Remote has stopped.</b><br>You can close this window. Start the app again to reconnect.</div></div>
+<div id="picker" hidden>
+  <div class="dlg">
+    <div class="dlg-head">
+      <h2>Choose a mixer</h2>
+      <button class="x" id="pickClose" title="Close">✕</button>
+    </div>
+    <div id="scanStatus" class="scanstatus"></div>
+    <div id="mixList"></div>
+    <div class="dlg-foot">
+      <button class="btn" id="rescanBtn">Scan again</button>
+      <div class="grow"></div>
+      <div class="field">
+        <input id="host" placeholder="or type an IP address" inputmode="decimal" autocomplete="off">
+        <button class="btn primary" id="connectBtn">Connect</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ---------- level law (Qu NRPN fader / send table, 0..127 → dB) ----------
+// A&H's published table, plus in-between points from the Bitfocus Companion Qu module (MIT licence)
+const LAW = [[0x0C,-45],[0x10,-40],[0x17,-35],[0x1F,-30],[0x27,-25],[0x2F,-20],[0x36,-15],[0x3F,-10],[0x44,-8],[0x48,-7],[0x4C,-6],[0x4F,-5],[0x52,-4],[0x55,-3],[0x5B,-2],[0x5F,-1],[0x62,0],[0x65,1],[0x69,2],[0x6D,3],[0x72,5],[0x7F,10]];
+function toDb(v) {
+  if (v <= 0) return '−∞';
+  if (v < LAW[0][0]) { const db = -45 - (LAW[0][0] - v) * 3.5; return db.toFixed(0); }
+  for (let i = 1; i < LAW.length; i++) {
+    const [v1, d1] = LAW[i], [v0, d0] = LAW[i - 1];
+    if (v <= v1) { const db = d0 + (v - v0) * (d1 - d0) / (v1 - v0); return (db > 0 ? '+' : '') + (Math.abs(db) < 0.05 ? '0.0' : db.toFixed(1)); }
+  }
+  return '+10';
+}
+const TICKS = [[0x7F,'+10'],[0x72,'+5'],[0x62,'0'],[0x4F,'−5'],[0x3F,'−10'],[0x2F,'−20'],[0x1F,'−30'],[0x10,'−40'],[0,'∞']];
+const ZERO_DB = 0x62;
+
+const BUS_COLORS = { LR: '#4fb3ff', M: '#f0a040', G: '#e0609a', FX: '#3fd0b8' };
+const busColor = (b) => BUS_COLORS[b.id === 'LR' ? 'LR' : b.id.startsWith('FX') ? 'FX' : b.id[0]];
+
+const LAYERS = [
+  { id: 'in1', label: 'Inputs 1–16', match: c => c.kind === 'input' && c.ch < 0x30 },
+  { id: 'in2', label: 'Inputs 17–32', match: c => c.kind === 'input' && c.ch >= 0x30 },
+  { id: 'st', label: 'Stereo & FX Ret', match: c => c.kind === 'stereo' || c.kind === 'fxret' },
+  { id: 'mst', label: 'Masters', masters: true, match: c => ['mix','group','matrix','fxsend'].includes(c.kind) },
+  { id: 'dca', label: 'DCA & Mute Grp', masters: true, match: c => c.kind === 'dca' || c.kind === 'mutegroup' },
+];
+
+// ---------- state ----------
+let stopped = false;
+let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
+let meterUi = {};   // ch -> [fn(l, r, pre)]
+let bus = null, layer = LAYERS[0];
+const touched = new Set();
+const ui = {}; // key -> update fn
+const $ = (s) => document.querySelector(s);
+
+// ---------- websocket ----------
+function connectWs() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+  ws.onclose = () => { if (stopped) return; setStatus('App not running — retrying…', ''); setTimeout(connectWs, 1500); };
+}
+const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+
+function onMsg(m) {
+  if (m.t === 'hello') {
+    CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app';
+    $('#demo').hidden = !demo;
+    setHost(m.host);
+    if (!bus) { buildNav(); bus = BUSES[0]; }
+    setInfo(m.info); selectBus(bus.id);
+    if (m.scan) renderScan(m.scan);
+    // first visit with no mixer chosen: open the picker and scan straight away
+    if (!demo && !m.host && !m.info.connected && !autoOpened) { autoOpened = true; openPicker(true); }
+  } else if (m.t === 'bye') { stopped = true; $('#stopped').hidden = false; ws.close();
+  } else if (m.t === 'scan') { renderScan(m);
+  } else if (m.t === 'upd') {
+    const c = state[m.ch]; if (!c) return;
+    if (m.sub === undefined || m.sub === null) c[m.key] = m.val; else c[m.key][m.sub] = m.val;
+    const key = m.ch + ':' + m.key + (m.sub != null ? ':' + m.sub : '');
+    if (!touched.has(key) && ui[key]) ui[key].forEach(fn => fn());
+    // a channel's preamp source changed (local / dSNAKE / USB): rebuild so its gain control fits
+    if (m.key === 'p' && [0x57, 0x12, 0x5D].includes(+m.sub)) scheduleRender();
+  } else if (m.t === 'ds') {
+    (ds[m.id] = ds[m.id] || {})[m.vx] = m.val;
+    const key = `ds:${m.id}:${m.vx}`;
+    if (!touched.has(key)) refresh(key);
+  } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
+  } else if (m.t === 'm') {
+    const v = m.v;
+    for (let i = 0; i < CH.length; i++) { const f = meterUi[CH[i].ch]; if (f) for (const fn of f) fn(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
+  } else if (m.t === 'info') {
+    setHost(m.host); setInfo(m.info);
+    // saved mixer can't be reached (moved IP, different network): offer the picker once
+    if (!demo && !m.info.connected && m.info.error && !autoOpened) { autoOpened = true; openPicker(true); }
+  }
+  else if (m.t === 'scene') { toast('Scene ' + m.n + ' recalled'); }
+}
+
+function setInfo(i) {
+  info = i;
+  if (!i.connected) setStatus(i.error ? 'Not connected · ' + i.error : 'Not connected', '');
+  else if (!i.synced) setStatus('Syncing…', 'wait');
+  else setStatus((i.model || 'Qu') + ' · fw ' + (i.firmware || '?') + ' · MIDI ch ' + (i.midiChannel || 1), 'on');
+}
+function setStatus(text, cls) { const s = $('#status'); s.className = 'pill ' + cls; s.lastElementChild.textContent = text; }
+
+// ---------- navigation ----------
+function buildNav() {
+  const bn = $('#busNav');
+  let lastGroup = null;
+  for (const b of BUSES) {
+    const group = b.id === 'LR' ? 'LR' : b.id.startsWith('FX') ? 'FX' : b.id[0];
+    if (lastGroup && group !== lastGroup) { const s = document.createElement('span'); s.className = 'sep'; bn.appendChild(s); }
+    lastGroup = group;
+    const t = document.createElement('div');
+    t.className = 'tab'; t.textContent = b.label; t.dataset.bus = b.id;
+    t.title = b.id === 'LR' ? 'Faders set channel levels' : 'Faders set each channel\'s send to ' + b.label;
+    t.style.setProperty('--bus', busColor(b));
+    t.onclick = () => selectBus(b.id);
+    bn.appendChild(t);
+  }
+  const ln = $('#layerNav');
+  for (const l of LAYERS) {
+    const t = document.createElement('div');
+    t.className = 'tab'; t.textContent = l.label; t.dataset.layer = l.id;
+    t.onclick = () => { layer = l; render(); };
+    ln.appendChild(t);
+  }
+}
+function selectBus(id) {
+  bus = BUSES.find(b => b.id === id);
+  document.documentElement.style.setProperty('--bus', busColor(bus));
+  document.querySelectorAll('#busNav .tab').forEach(t => t.classList.toggle('active', t.dataset.bus === id));
+  render();
+}
+
+// ---------- rendering ----------
+function render() {
+  for (const k in ui) delete ui[k];
+  meterUi = {};
+  document.querySelectorAll('#layerNav .tab').forEach(t => t.classList.toggle('active', t.dataset.layer === layer.id));
+  const box = $('#strips'); box.innerHTML = '';
+  const list = CH.filter(layer.match);
+  for (const c of list) box.appendChild(strip(c, layer.masters ? null : bus));
+  if (!list.length) box.innerHTML = '<div class="empty">Nothing on this layer</div>';
+  const m = $('#master'); m.innerHTML = '';
+  const mc = CH.find(c => c.ch === bus.master);
+  if (mc) m.appendChild(strip(mc, null, true));
+}
+
+let renderTimer = null;
+function scheduleRender() { clearTimeout(renderTimer); renderTimer = setTimeout(render, 150); }
+
+function reg(key, fn) { (ui[key] = ui[key] || []).push(fn); }
+
+// ---------- links (the desk's own link via the Qu-Pad port; app-only if that can't be reached) ----------
+function partnerOf(ch) {
+  if (ch < 0x20 || ch >= 0x40) return null;
+  const odd = ch - ((ch - 0x20) % 2);
+  if (!links.has(odd)) return null;
+  return ch === odd ? odd + 1 : odd;
+}
+const refresh = (key) => (ui[key] || []).forEach(fn => fn());
+
+// ---------- preamp / trim control for a channel ----------
+function gainCtl(c) {
+  const p = state[c.ch].p || {};
+  if (c.kind === 'stereo') return { id: 0x54, vx: 7, min: -24, max: 24, label: 'Trim', zero: 0x40 };
+  if (c.kind !== 'input') return null;
+  if (p[0x12] === 1) return { id: 0x52, vx: 7, min: -24, max: 24, label: 'Trim', zero: 0x40 };
+  if (p[0x57] === 1 && p[0x5D] != null) {
+    const sock = p[0x5D];
+    return { id: 0x58, vx: sock, ds: true, min: 5, max: 60, label: 'Gain', socket: sock, p48: { id: 0x5A, vx: sock, ds: true } };
+  }
+  return { id: 0x19, vx: 7, min: -5, max: 60, label: 'Gain', p48: { id: 0x69, vx: 7 } };
+}
+const pget = (ch, d) => d.ds ? ((ds[d.id] || {})[d.vx] ?? 0) : ((state[ch].p || {})[d.id] ?? 0);
+function pset(ch, d, v) {
+  if (d.ds) { (ds[d.id] = ds[d.id] || {})[d.vx] = v; } else { state[ch].p[d.id] = v; }
+}
+const pkey = (ch, d) => d.ds ? `ds:${d.id}:${d.vx}` : `${ch}:p:${d.id}`;
+const gainDb = (g, v) => g.min + v * (g.max - g.min) / 127;
+const gainVal = (g, db) => Math.max(0, Math.min(127, Math.round((db - g.min) * 127 / (g.max - g.min))));
+
+function sendParam(ch, d, v) {
+  pset(ch, d, v); refresh(pkey(ch, d));
+  throttled(pkey(ch, d), () => send({ t: 'param', ch, id: d.id, vx: d.vx, v: pget(ch, d) }));
+}
+
+function knob(g, c) {
+  const wrap = document.createElement('div'); wrap.className = 'gain';
+  wrap.innerHTML = `<svg viewBox="0 0 36 36" class="knob"><path class="trk" d="M8.1 27.9 A13 13 0 1 1 27.9 27.9"/><path class="val"/><line class="ptr" x1="18" y1="18" x2="18" y2="7"/></svg><div class="gv"><span class="gl"></span><b></b></div><i class="led" title="Input signal"></i>`;
+  const val = wrap.querySelector('.val'), ptr = wrap.querySelector('.ptr'), txt = wrap.querySelector('b');
+  wrap.querySelector('.gl').textContent = g.socket != null ? 'Gain · DS ' + (g.socket + 1) : g.label;
+  wrap.title = g.label === 'Trim' ? 'Digital trim — drag up/down, double-click for 0 dB' : (g.ds ? `dSNAKE socket ${g.socket + 1} preamp gain` : 'Preamp gain') + ' — drag up/down or scroll';
+  const key = pkey(c.ch, g);
+  const draw = () => {
+    const v = pget(c.ch, g), a = -135 + v / 127 * 270, r = a * Math.PI / 180;
+    const x = 18 + 13 * Math.sin(r), y = 18 - 13 * Math.cos(r);
+    val.setAttribute('d', `M8.1 27.9 A13 13 0 ${a > 45 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}`);
+    ptr.setAttribute('transform', `rotate(${a} 18 18)`);
+    const db = gainDb(g, v); txt.textContent = (db > 0 ? '+' : '') + db.toFixed(0) + ' dB';
+  };
+  draw(); reg(key, draw);
+  const setV = (v) => {
+    v = Math.max(0, Math.min(127, Math.round(v)));
+    const old = pget(c.ch, g); if (v === old) return;
+    sendParam(c.ch, g, v);
+    const pc = partnerOf(c.ch), pch = pc != null && CH.find(x => x.ch === pc);
+    if (pch) {   // linked: move the partner's gain by the same number of dB
+      const pg = gainCtl(pch);
+      if (pg) sendParam(pc, pg, gainVal(pg, gainDb(pg, pget(pc, pg)) + gainDb(g, v) - gainDb(g, old)));
+    }
+  };
+  let y0 = 0, v0 = 0;
+  const svg = wrap.querySelector('svg');
+  svg.addEventListener('pointerdown', (e) => { svg.setPointerCapture(e.pointerId); touched.add(key); y0 = e.clientY; v0 = pget(c.ch, g); });
+  svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) setV(v0 + (y0 - e.clientY) * (e.shiftKey ? 0.2 : 0.8)); });
+  const end = () => setTimeout(() => touched.delete(key), 300);
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('wheel', (e) => { e.preventDefault(); setV(pget(c.ch, g) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  if (g.zero != null) svg.addEventListener('dblclick', () => setV(g.zero));
+  // signal light from the post-preamp meter
+  const led = wrap.querySelector('.led');
+  (meterUi[c.ch] = meterUi[c.ch] || []).push((l, r, pre) => {
+    led.className = 'led' + (pre >= 14 ? ' red' : pre >= 6 ? ' yel' : pre > -45 ? ' grn' : '');
+  });
+  return wrap;
+}
+
+function phantomBtn(g, c) {
+  const b = document.createElement('button'); b.className = 'p48'; b.textContent = '48V';
+  b.title = 'Phantom power' + (g.p48.ds ? ` (dSNAKE socket ${g.socket + 1})` : '');
+  const d = g.p48, key = pkey(c.ch, d);
+  const draw = () => b.classList.toggle('on', pget(c.ch, d) === 1);
+  draw(); reg(key, draw);
+  b.onclick = () => {
+    const on = pget(c.ch, d) !== 1;
+    const pc = partnerOf(c.ch), pch = pc != null && CH.find(x => x.ch === pc), pg = pch && gainCtl(pch);
+    sendParam(c.ch, d, on ? 1 : 0);
+    if (pg && pg.p48) sendParam(pc, pg.p48, on ? 1 : 0);
+  };
+  return b;
+}
+
+// ---------- strip ----------
+function strip(c, viaBus, isMaster) {
+  const el = document.createElement('div');
+  el.className = 'strip ' + c.kind;
+  const s = state[c.ch];
+  s.p = s.p || {};
+  const sendMode = viaBus && viaBus.vx !== null;          // fader = send level to a mix
+  const valKey = (ch) => sendMode ? `${ch}:send:${viaBus.vx}` : `${ch}:fader`;
+  const getV = (ch) => sendMode ? (state[ch].send[viaBus.vx] ?? 0) : state[ch].fader;
+  const putV = (ch, v) => { if (sendMode) state[ch].send[viaBus.vx] = v; else state[ch].fader = v; };
+  const sendV = (ch) => throttled(valKey(ch), () => send(sendMode ? { t: 'send', ch, vx: viaBus.vx, v: getV(ch) } : { t: 'fader', ch, v: getV(ch) }));
+  const isInput = c.kind === 'input';
+  const pc = partnerOf(c.ch);
+  if (pc != null) el.classList.add(pc > c.ch ? 'lk-l' : 'lk-r');
+
+  // name
+  const name = document.createElement('div'); name.className = 'name';
+  const sub = document.createElement('div'); sub.className = 'sub';
+  const drawName = () => { name.textContent = s.name || c.label; sub.textContent = s.name ? c.label : (isMaster ? 'master' : ''); };
+  drawName(); reg(c.ch + ':name', drawName);
+  name.title = 'Click to rename';
+  name.onclick = () => {
+    const n = prompt(`Name for ${c.label} (max 6 characters)`, s.name || '');
+    if (n !== null) send({ t: 'name', ch: c.ch, name: n.slice(0, 6) });
+  };
+  el.append(name, sub);
+
+  // link toggle, on the left channel of each input pair
+  if (isInput && (c.ch - 0x20) % 2 === 0 && !isMaster) {
+    const lk = document.createElement('button'); lk.className = 'lnk' + (links.has(c.ch) ? ' on' : '');
+    const nxt = CH.find(x => x.ch === c.ch + 1);
+    lk.title = (links.has(c.ch) ? 'Unlink ' : 'Link ') + c.label + ' + ' + (nxt ? nxt.label : '') + (linkMode === 'desk' ? ' on the desk' : ' (this app only: moves both together from here)');
+    lk.innerHTML = '<svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.6 0l3-3a4 4 0 0 0-5.6-5.6l-1 1M14 10a4 4 0 0 0-5.6 0l-3 3a4 4 0 0 0 5.6 5.6l1-1"/></svg>';
+    lk.onclick = () => send({ t: 'link', ch: c.ch, on: !links.has(c.ch) });
+    el.appendChild(lk);
+  }
+
+  // gain / trim + phantom (inputs and stereo inputs); empty space elsewhere keeps strips aligned
+  const g = gainCtl(c);
+  const gainBox = document.createElement('div'); gainBox.className = 'gainbox';
+  if (g && !isMaster) {
+    gainBox.appendChild(knob(g, c));
+    if (g.p48) gainBox.appendChild(phantomBtn(g, c));
+    else { const sp = document.createElement('div'); sp.className = 'p48 none'; gainBox.appendChild(sp); }
+  } else gainBox.classList.add('hidden');
+  el.appendChild(gainBox);
+
+  // pan (only to the selected bus, for sources)
+  const panWrap = document.createElement('div'); panWrap.className = 'pan';
+  const panVal = document.createElement('div'); panVal.className = 'panval';
+  const canPan = viaBus && viaBus.panVx != null && ['input','stereo','fxret'].includes(c.kind);
+  if (canPan) {
+    const r = document.createElement('input'); r.type = 'range'; r.min = 0; r.max = 0x4A;
+    const pk = `${c.ch}:pan:${viaBus.panVx}`;
+    const draw = () => { const v = s.pan[viaBus.panVx] ?? 0x25; r.value = v; panVal.textContent = v === 0x25 ? 'C' : v < 0x25 ? 'L' + (0x25 - v) : 'R' + (v - 0x25); };
+    draw(); reg(pk, draw);
+    r.oninput = () => { s.pan[viaBus.panVx] = +r.value; draw(); throttled(pk, () => send({ t: 'pan', ch: c.ch, vx: viaBus.panVx, v: +r.value })); };
+    r.onpointerdown = () => touched.add(pk); r.onpointerup = r.onpointercancel = () => setTimeout(() => touched.delete(pk), 300);
+    r.ondblclick = () => { r.value = 0x25; r.oninput(); };
+    panWrap.appendChild(r);
+  } else panWrap.classList.add('hidden');
+  el.append(panWrap, panVal);
+
+  // mute + solo
+  const btns = document.createElement('div'); btns.className = 'btns';
+  const mute = document.createElement('button'); mute.className = 'mute'; mute.textContent = 'MUTE';
+  const drawMute = () => mute.classList.toggle('on', !!s.mute);
+  drawMute(); reg(c.ch + ':mute', drawMute);
+  mute.onclick = () => {
+    s.mute = !s.mute; drawMute(); send({ t: 'mute', ch: c.ch, on: s.mute });
+    if (pc != null) { state[pc].mute = s.mute; refresh(pc + ':mute'); send({ t: 'mute', ch: pc, on: s.mute }); }
+  };
+  btns.appendChild(mute);
+  if (c.kind !== 'mutegroup') {
+    const solo = document.createElement('button'); solo.className = 'solo'; solo.textContent = 'SOLO';
+    solo.title = 'Solo (PAFL) — listen on headphones / monitor';
+    const sk = `${c.ch}:p:${0x51}`;
+    const drawSolo = () => solo.classList.toggle('on', s.p[0x51] === 1);
+    drawSolo(); reg(sk, drawSolo);
+    solo.onclick = () => { const on = s.p[0x51] !== 1; s.p[0x51] = on ? 1 : 0; drawSolo(); send({ t: 'param', ch: c.ch, id: 0x51, vx: 7, v: on ? 1 : 0 }); };
+    btns.appendChild(solo);
+  }
+  el.appendChild(btns);
+
+  if (c.kind === 'mutegroup') { el.style.justifyContent = 'flex-start'; return el; }
+
+  // fader + meter
+  const f = document.createElement('div'); f.className = 'fader';
+  f.innerHTML = '<div class="ticks">' + TICKS.map(([v, t]) => `<b class="${v === ZERO_DB ? 'zero' : ''}" style="bottom:${v / 127 * 100}%">${t}</b>`).join('') + '</div><div class="slot"><div class="fill"></div></div><div class="meter"><div class="bar"><i></i><u></u></div><div class="bar"><i></i><u></u></div></div><div class="cap"></div>';
+  const cap = f.querySelector('.cap'), fill = f.querySelector('.fill');
+  const db = document.createElement('div'); db.className = 'db';
+  const draw = () => {
+    const v = getV(c.ch), h = f.clientHeight - 28, y = 14 + v / 127 * Math.max(h, 0);
+    cap.style.bottom = y + 'px'; fill.style.height = (v / 127 * 100) + '%'; db.textContent = toDb(v);
+  };
+  reg(valKey(c.ch), draw);
+  requestAnimationFrame(draw); new ResizeObserver(draw).observe(f);
+
+  const bars = [...f.querySelectorAll('.bar')].map(b => ({ cover: b.querySelector('i'), peak: b.querySelector('u'), shown: -90, pk: -90, pkT: 0 }));
+  (meterUi[c.ch] = meterUi[c.ch] || []).push((l, r) => {
+    const now = performance.now();
+    [l, r].forEach((v, i) => {
+      const b = bars[i];
+      b.shown = Math.max(v, b.shown - 2.5);                       // fast attack, gentle fall
+      if (v >= b.pk || now - b.pkT > 1500) { b.pk = v; b.pkT = now; }
+      b.cover.style.height = (100 - meterFrac(b.shown) * 100) + '%';
+      b.peak.style.bottom = (meterFrac(b.pk) * 100) + '%';
+      b.peak.style.opacity = b.pk > -60 ? 1 : 0;
+      b.peak.classList.toggle('clip', b.pk >= 15);
+    });
+  });
+
+  const setVal = (v) => {
+    v = Math.max(0, Math.min(127, Math.round(v)));
+    const old = getV(c.ch); if (v === old) return;
+    putV(c.ch, v); draw(); sendV(c.ch);
+    if (pc != null) {   // linked: move the partner by the same amount
+      const nv = Math.max(0, Math.min(127, getV(pc) + v - old));
+      putV(pc, nv); refresh(valKey(pc)); sendV(pc);
+    }
+  };
+  let startY = 0, startV = 0, lastTap = 0;
+  f.addEventListener('pointerdown', (e) => {
+    f.setPointerCapture(e.pointerId); f.classList.add('dragging'); touched.add(valKey(c.ch)); if (pc != null) touched.add(valKey(pc));
+    const rect = f.getBoundingClientRect(), h = rect.height - 28;
+    const capY = rect.bottom - 14 - getV(c.ch) / 127 * h;
+    if (Math.abs(e.clientY - capY) > 22) setVal((rect.bottom - 14 - e.clientY) / h * 127); // tap the track: jump
+    startY = e.clientY; startV = getV(c.ch);
+    const now = Date.now(); if (now - lastTap < 300) setVal(ZERO_DB); lastTap = now;  // double-tap: 0 dB
+  });
+  f.addEventListener('pointermove', (e) => {
+    if (!f.hasPointerCapture(e.pointerId)) return;
+    const h = f.clientHeight - 28, fine = e.shiftKey ? 0.25 : 1;
+    setVal(startV + (startY - e.clientY) / h * 127 * fine);
+  });
+  const end = () => { f.classList.remove('dragging'); setTimeout(() => { touched.delete(valKey(c.ch)); if (pc != null) touched.delete(valKey(pc)); }, 300); };
+  f.addEventListener('pointerup', end); f.addEventListener('pointercancel', end);
+  f.addEventListener('wheel', (e) => { e.preventDefault(); setVal(getV(c.ch) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+
+  el.append(f, db);
+  return el;
+}
+
+// meter scale: -60 dB at the bottom, +18 at the top, 0 dB at about 3/4 height
+const meterFrac = (db) => Math.max(0, Math.min(1, (db + 60) / 78));
+
+// at most one message per control every 25 ms, always sending the final value
+const thr = {};
+function throttled(key, fn) {
+  const t = thr[key] || (thr[key] = { last: 0, timer: null });
+  const now = Date.now(), wait = 25 - (now - t.last);
+  clearTimeout(t.timer);
+  if (wait <= 0) { t.last = now; fn(); }
+  else t.timer = setTimeout(() => { t.last = Date.now(); fn(); }, wait);
+}
+
+function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2200); }
+
+// ---------- mixer picker ----------
+let autoOpened = false, currentHost = '', lastScan = { running: false, mixers: [] };
+function setHost(h) {
+  currentHost = h || '';
+  $('#mixerBtn').textContent = demo ? 'Mixer: demo' : currentHost ? 'Mixer: ' + currentHost : 'Find mixer…';
+}
+function openPicker(scanNow) {
+  $('#picker').hidden = false;
+  if (scanNow || (!lastScan.running && !lastScan.mixers.length)) send({ t: 'scan' });
+  renderScan(lastScan);
+}
+function closePicker() { $('#picker').hidden = true; }
+function chooseMixer(host) {
+  closePicker();
+  if (demo || !host || (host === currentHost && info.connected)) return;
+  send({ t: 'connect', host }); setHost(host); setStatus('Connecting to ' + host + '…', 'wait');
+}
+function renderScan(s) {
+  lastScan = s;
+  const st = $('#scanStatus');
+  st.innerHTML = s.running ? '<span class="spin"></span>Searching your network…' : `${s.mixers.length ? s.mixers.length + ' found.' : 'Search finished.'}`;
+  const list = $('#mixList'); list.innerHTML = '';
+  const sorted = [...s.mixers].sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || (b.model ? 1 : 0) - (a.model ? 1 : 0));
+  for (const mx of sorted) {
+    const b = document.createElement('button');
+    b.className = 'mixer-item' + (mx.current || mx.host === currentHost ? ' current' : '');
+    const model = mx.model || 'Possible A&H mixer';
+    const short = (mx.model || '?').replace(/^Qu-?/, '').slice(0, 4);
+    const details = [mx.host, mx.firmware ? 'fw ' + mx.firmware : '', mx.name && mx.name !== mx.model ? '“' + mx.name + '”' : ''].filter(Boolean).join(' · ');
+    b.innerHTML = `<span class="ic"></span><span><div class="t1"></div><div class="t2"></div></span>${mx.current ? '<span class="tag">● connected</span>' : ''}`;
+    b.querySelector('.ic').textContent = short;
+    b.querySelector('.t1').textContent = model;
+    b.querySelector('.t2').textContent = details;
+    b.onclick = () => chooseMixer(mx.host);
+    list.appendChild(b);
+  }
+  if (!s.running && !s.mixers.length) {
+    list.innerHTML = '<div class="nofind">No mixers found. Check that this computer is on the same network as the Qu-SB (the router or access point that Qu-Pad uses), then press <b>Scan again</b>. You can also type the mixer\'s IP address below. You can find it in Qu-Pad\'s network settings.</div>';
+  }
+}
+$('#mixerBtn').onclick = () => openPicker(false);
+$('#quitBtn').onclick = () => { if (confirm('Quit Qu-SB Remote? Phones and tablets using it will disconnect too. The mixer keeps running as it is.')) send({ t: 'quit' }); };
+$('#rescanBtn').onclick = () => send({ t: 'scan' });
+$('#pickClose').onclick = closePicker;
+$('#picker').onclick = (e) => { if (e.target.id === 'picker') closePicker(); };
+
+// ---------- header controls ----------
+$('#connectBtn').onclick = () => { const h = $('#host').value.trim(); if (h) chooseMixer(h); };
+$('#host').onkeydown = (e) => { if (e.key === 'Enter') $('#connectBtn').click(); };
+$('#sceneBtn').onclick = () => {
+  const n = +$('#sceneNum').value;
+  if (n >= 1 && n <= 100 && confirm(`Recall scene ${n}? This changes the whole mix.`)) send({ t: 'scene', n });
+};
+
+connectWs();
+</script>
+</body>
+</html>

@@ -1,0 +1,117 @@
+# Qu-SB Remote
+
+A browser-based remote for the Allen & Heath **Qu-SB** (also works with Qu-Pac, Qu-16/24/32).
+Run it on a computer. Use it in a browser on that computer, or on any phone or tablet on the same network.
+
+**What it does**
+- Faders, mutes, **solo** and pan for every channel: Inputs 1–32, ST 1–3, FX returns, Main LR, Mixes, Groups, Matrix, FX sends, DCAs and mute groups
+- **Preamp gain** for each input, with a signal light for setting levels. Works with local inputs and dSNAKE stage-box inputs (shown as "DS n"). Channels fed from USB and the ST inputs get a trim control instead.
+- **Phantom power (48V)** for each input, switched with one tap
+- **Level meters** next to every fader, with peak hold
+- **Stereo linking** of input pairs (1+2, 3+4, …), shown and set on the desk itself
+- **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone.
+- **Finds your mixer automatically.** Pick it from a list.
+- Channel names are read from the mixer. Click a name to rename it (6 characters max).
+- Scene recall (1–100)
+- Two-way sync: when someone changes something on the desk or in Qu-Pad, the screen updates
+- Any number of phones or tablets can connect to the app at the same time
+
+## Requirements
+**Python 3.8 or newer.** Nothing else, because it uses only Python's standard library.
+- **Ubuntu / Linux:** already installed.
+- **Windows:** install it from https://www.python.org/downloads/ (or the Microsoft Store).
+- **Mac:** install it from https://www.python.org/downloads/. You can also run `xcode-select --install`.
+
+## Start it
+| System | How |
+|---|---|
+| Ubuntu / Linux | `python3 server.py` or `./start.sh`. To add **Qu-SB Remote** to the app menu, run `bash install-linux-menu-entry.sh` once. It first removes any older Qu-SB Remote launchers. |
+| Windows | Double-click `Start Qu Remote (Windows).bat` |
+| Mac | Double-click `Start Qu Remote (Mac).command`. The first time, right-click it and choose Open. |
+| Any | `python3 server.py` |
+
+The app opens in your browser and searches the network for mixers. Click yours. The app remembers it and reconnects next time.
+To switch mixers later, press **Mixer: …** in the top bar. You can also type an IP address there.
+
+**Phones and tablets:** open the "Phones/tablets" address printed at startup (for example `http://192.168.1.20:8080`).
+Add it to the home screen to get a full-screen app. On Ubuntu, if phones can't connect and the firewall is on (`sudo ufw status`), run `sudo ufw allow 8080/tcp`.
+
+**Updating:** delete the old folder and unzip the new version in its place. Your remembered mixer is kept, because settings are stored outside the app folder
+(`~/.config/qu-sb-remote/` on Linux, `%APPDATA%\qu-sb-remote` on Windows, `~/Library/Application Support/qu-sb-remote` on Mac).
+On Linux, the app menu entry repairs itself the first time you start the new copy. Or run `bash install-linux-menu-entry.sh` again.
+To remove the launcher completely, run `python3 linux_launcher.py --remove`.
+
+**Try it without a mixer:** `python3 server.py --demo` starts a simulated Qu-SB.
+
+## Stopping it
+- The app **quits by itself a few seconds after you close its browser window on this computer**. Reloading the page doesn't stop it.
+- You can also use the **⏻** button in the top bar.
+- Phones and tablets don't keep it running and don't stop it: closing the browser on the computer stops the app for everyone.
+  If you want the computer to run it **only for phones and tablets**, with no browser open, start it with `--stay`. Then stop it with ⏻ or Ctrl+C.
+- If you start it while it's already running, it just opens the running copy in the browser.
+
+### Options
+| Flag | Meaning |
+|---|---|
+| `--mixer 192.168.1.70` | Connect to this mixer at startup |
+| `--port 8080` | Port of the web UI |
+| `--bind 127.0.0.1` | Allow only this computer to use the UI (the default `0.0.0.0` allows the whole LAN) |
+| `--stay` | Keep running when the browser on this computer is closed |
+| `--exit-delay 8` | Seconds to wait after the last local browser window closes |
+| `--no-open` | Don't open a browser automatically |
+| `--install-menu` / `--uninstall-menu` | Linux: add, repair or remove the app menu entry |
+| `--demo` | Use the simulated mixer |
+
+## Using it
+- **Drag** a fader. **Tap the track** to jump. **Double-tap** to set it to 0 dB. **Scroll wheel** moves 1 step, and **Shift-drag** gives fine control.
+- **Faders** row: *Main LR* sets channel levels. Any other bus makes the faders set sends to it. The strip on the right is always that bus's master.
+- Pan sliders appear only where pan applies: Main LR and the stereo mixes and groups. Double-click a pan slider to centre it.
+- Mutes are always the channel's own mute.
+- **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
+  The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.
+- **48V** switches immediately, without asking. Pull the fader down first to avoid a thump.
+- **Solo** works like PAFL on the desk. By default the Qu cancels the previous solo when you press a new one, and the app follows whatever the desk does.
+- **Link** (the chain button between two strips): linked pairs turn purple. The button shows and sets the **desk's own stereo link**, the same one as on the desk or in Qu-Pad, and it updates when someone changes it there.
+  This uses a second connection on Qu-Pad's port (51326), because the MIDI protocol has no link command. It sits alongside Qu-Pad and doesn't use up the single MIDI connection.
+  If that connection can't be made (in `--demo`, or with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
+
+## Meters
+The meter layout has been checked against a real Qu-SB (firmware 1.97). A&H's document describes it only roughly: values are 16-bit little-endian, and a stereo channel sends a full block for L followed by one for R.
+If a meter ever shows the wrong channel on another model or firmware, run `python3 qu_probe.py <mixer-ip>` and make sound on **input 1 only** when it asks.
+The log (`qu_probe_log.txt`) shows exactly which meters responded.
+
+## How "Find mixer" works
+The app does two things at once and takes about 3 seconds:
+- It sends the same UDP "QU Find" broadcast that Qu-Pad uses (port 51320).
+- It quickly checks every address on your local subnet (and the Qu factory default 192.168.1.70) for the mixer's control port 51325. It asks each one for its model and firmware.
+
+The search only covers networks this computer is directly on. If the mixer is behind another router, type its IP address instead.
+To test the search on its own, run `python3 discovery.py`.
+
+## Things to know
+- **The Qu accepts only one MIDI-over-TCP connection at a time.** Close A&H MIDI Control, Companion or QLab connections to the same desk first. Qu-Pad uses its own connection and runs alongside.
+- The mixer drops idle connections, so the app sends a keep-alive every second and reconnects automatically if the network blips.
+- The dB readouts use A&H's published fader table. They're accurate to about a dB between the table's points.
+- Anyone on the network who can open the page can control the mixer. Use `--bind 127.0.0.1` or a closed network if that matters.
+
+## Testing against a mixer: `qu_probe.py`
+This script is read-only and never changes anything on the desk. It records exactly what your mixer sends, which helps when adding features or tracking down problems:
+```bash
+python3 qu_probe.py 192.168.1.70
+```
+Everything is saved to `qu_probe_log.txt`.
+
+## Files
+- `server.py` – the app: web server, WebSocket bridge, settings and Linux menu entry
+- `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands
+- `discovery.py` – network search for mixers
+- `public/index.html` – the whole UI (one file)
+- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing
+- `qu_link.py` – desk stereo links over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
+- `qu_probe.py` – read-only mixer test
+- `linux_launcher.py` – creates, repairs or removes the Linux app-menu launcher
+- `icon.svg` – app icon
+- Launchers: `start.sh`, `install-linux-menu-entry.sh`, `Start Qu Remote (Windows).bat`, `Start Qu Remote (Mac).command`
+
+Protocol reference: Allen & Heath, *Qu Mixer MIDI Protocol – Firmware V1.9+*. Some details (keep-alive, PAFL, 48V, the finer fader dB table) were checked against the
+[Bitfocus Companion Qu module](https://github.com/bitfocus/companion-module-allenheath-qu) (MIT licence).
