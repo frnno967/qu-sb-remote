@@ -3,6 +3,9 @@
 A browser-based remote for the Allen & Heath **Qu-SB** (also works with Qu-Pac, Qu-16/24/32).
 Run it on a computer. Use it in a browser on that computer, or on any phone or tablet on the same network.
 
+![Qu-SB Remote showing Inputs 1–16 on the Main LR view, with gain, 48V, mutes, faders and live meters](docs/screenshot.png)
+*The Main LR view of Inputs 1–16, running against the built-in demo mixer (`python3 server.py --demo`).*
+
 **What it does**
 - Faders, mutes, **solo** and pan for every channel: Inputs 1–32, ST 1–3, FX returns, Main LR, Mixes, Groups, Matrix, FX sends, DCAs and mute groups
 - **Preamp gain** for each input, with a signal light for setting levels. Works with local inputs and dSNAKE stage-box inputs (shown as "DS n"). Channels fed from USB and the ST inputs get a trim control instead.
