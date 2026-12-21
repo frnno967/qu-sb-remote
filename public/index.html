@@ -165,6 +165,9 @@
   .pgraph .curve.off { stroke: #5b636a; stroke-dasharray: 4 3; }
   .pgraph .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
   .pgraph .dotb { stroke: #0d0f11; stroke-width: 1.5; }
+  .pgraph .dotb.drag { cursor: grab; touch-action: none; }
+  .pgraph .dotb.drag:hover { stroke: #fff; }
+  .pgraph .dotb.drag:active { cursor: grabbing; }
   .geq { display: flex; gap: 3px; align-items: flex-end; overflow-x: auto; padding-bottom: 4px; }
   .geq .gb { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 26px; flex: none; }
   .geq input { writing-mode: vertical-lr; direction: rtl; height: 170px; width: 20px; margin: 0; accent-color: var(--accent); }
@@ -641,6 +644,15 @@ function pval(d, v) {
   }
   return v;
 }
+// display value -> raw 0-127 (inverse of pval)
+function pinv(d, x) {
+  switch (d.scale) {
+    case 'lin': return (x - d.min) * 127 / (d.max - d.min);
+    case 'bip': return 64 + x * 63 / d.max;
+    case 'log': return 127 * Math.log(x / d.min) / Math.log(d.max / d.min);
+  }
+  return x;
+}
 function pfmt(d, v) {
   if (d.scale === 'bool') return v ? 'On' : 'Off';
   if (d.scale === 'enum') return d.options[v] ?? 'Type ' + v;
@@ -796,7 +808,30 @@ function eqGraph(c) {
   svg.append(area, curve);
   const bandCols = { LF: '#ff8a4c', LM: '#ffd84c', HM: '#6be08a', HF: '#4fb3ff' };
   const dots = {};
-  for (const b of ['LF', 'LM', 'HM', 'HF']) { dots[b] = svgEl('circle', { r: 6, class: 'dotb', fill: bandCols[b] }); svg.appendChild(dots[b]); }
+  const hasHpf = procSections(c).some(x => x.id === 'hpf'), hpfF = pdef('hpf', 'Frequency');
+  if (hasHpf) { dots.HPF = svgEl('circle', { r: 7, class: 'dotb', fill: '#d0d4d8' }); svg.appendChild(dots.HPF); }
+  for (const b of ['LF', 'LM', 'HM', 'HF']) { dots[b] = svgEl('circle', { r: 7, class: 'dotb', fill: bandCols[b] }); svg.appendChild(dots[b]); }
+  // drag a dot: left/right = frequency, up/down = gain; scroll over it = width
+  const toVb = (e) => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; };
+  const fromX = (x) => 20 * Math.pow(1000, Math.max(0, Math.min(W, x)) / W), fromY = (y) => (H / 2 - y) / (H / 2 - 8) * R;
+  for (const b of Object.keys(dots)) {
+    const fD = b === 'HPF' ? hpfF : pdef('peq', 'Freq', b), gD = b === 'HPF' ? null : pdef('peq', 'Gain', b), wD = b === 'HPF' ? null : pdef('peq', 'Width', b);
+    const dot = dots[b];
+    dot.appendChild(svgEl('title', {})).textContent = b === 'HPF' ? 'HPF: drag left/right' : `${b}: drag to set frequency and gain, scroll for width`;
+    if (!canWrite(fD)) continue;
+    dot.classList.add('drag');
+    const keys = [fD, gD].filter(Boolean).map(d => pk(c.ch, d));
+    dot.addEventListener('pointerdown', (e) => { e.preventDefault(); dot.setPointerCapture(e.pointerId); keys.forEach(k => touched.add(k)); });
+    dot.addEventListener('pointermove', (e) => {
+      if (!dot.hasPointerCapture(e.pointerId)) return;
+      const [x, y] = toVb(e);
+      psend(c.ch, fD, pinv(fD, Math.max(fD.min, Math.min(fD.max, fromX(x)))));
+      if (gD && canWrite(gD)) psend(c.ch, gD, pinv(gD, Math.max(-gD.max, Math.min(gD.max, fromY(y)))));
+    });
+    const end = () => setTimeout(() => keys.forEach(k => touched.delete(k)), 300);
+    dot.addEventListener('pointerup', end); dot.addEventListener('pointercancel', end);
+    if (wD && canWrite(wD)) dot.addEventListener('wheel', (e) => { e.preventDefault(); psend(c.ch, wD, praw(c.ch, wD) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  }
   const draw = () => {
     const filters = [], peqIn = sectionOn(c.ch, 'peq');
     for (const b of ['LF', 'LM', 'HM', 'HF']) {
@@ -807,8 +842,12 @@ function eqGraph(c) {
       if (peqIn) filters.push(rbj(shelf ? (b === 'LF' ? 'ls' : 'hs') : 'bell', f, g, shelf ? 0.707 : octQ(wd)));
       dots[b].setAttribute('cx', fx(f)); dots[b].setAttribute('cy', gy(g)); dots[b].setAttribute('opacity', peqIn ? 1 : .35);
     }
-    const hIn = pdef('hpf', 'In'), hasHpf = procSections(c).some(x => x.id === 'hpf');
-    if (hasHpf && praw(c.ch, hIn) === 1) filters.push(rbj('hp', pval(pdef('hpf', 'Frequency'), praw(c.ch, pdef('hpf', 'Frequency'))), 0, 0.707));
+    const hpfOn = hasHpf && praw(c.ch, pdef('hpf', 'In')) === 1;
+    if (hasHpf) {
+      const hf = pval(hpfF, praw(c.ch, hpfF));
+      if (hpfOn) filters.push(rbj('hp', hf, 0, 0.707));
+      dots.HPF.setAttribute('cx', fx(hf)); dots.HPF.setAttribute('cy', gy(-3)); dots.HPF.setAttribute('opacity', hpfOn ? 1 : .35);
+    }
     let d = '';
     for (let i = 0; i <= 240; i++) {
       const f = 20 * Math.pow(1000, i / 240), g = filters.reduce((a, k) => a + magDb(k, f), 0);

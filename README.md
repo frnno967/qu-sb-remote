@@ -78,7 +78,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
   If that connection can't be made (for example with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
 
 ## Processing screens: not verified yet
-Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in.
+Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in. On the EQ curve, drag a band's dot to set its frequency (left/right) and gain (up/down), and scroll over it to change its width; the grey dot is the HPF frequency.
 The mixer reports all of these settings over MIDI, but A&H doesn't document which number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) is matched from default values and **not yet checked on a real desk**.
 So on a real mixer the screens **show** the desk's settings but don't change them. Start the app with `--allow-unverified` to try changing them anyway; a change could land on the wrong setting. In `--demo` everything works.
 Once a parameter has been checked, set `'verified': True` on its entry and it becomes editable.
