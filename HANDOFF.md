@@ -129,7 +129,9 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 - After each section, CH3 was written back over MIDI and a fresh snapshot matched the one before (user approved each write).
 - **Delay, verified on an input** (Qu-Pad: CH3 page, Delay box): In is **0x6D**, Time is **0x6C** alone, raw 0–64 = 0–85.0 ms (≈1.33 ms per step; Qu-Pad sets finer times, which the mixer reports rounded). The old guess (0x6B in, 14-bit time in 6C/6D) was wrong. 0x6B is in every delay's sync but never changed: meaning unknown. Output delay is assumed to use the same scale (not checked).
 - **Polarity 0x6A, verified** (Qu-Pad: CH3 page, Input Source box).
-- **Next with the same method:** GEQ (on a mix), then the unknown IDs (6B, 47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
+- **GEQ, verified on Main LR** (Qu-Pad: LR › GEQ): In 0x71; Band 0x70 with VX = band 0–27 (0 = 31 Hz, 15 = 1 kHz, 27 = 16 kHz), raw 64 = 0 dB, linear ±12 dB. Qu-Pad shows no numbers on the GEQ, so the scale was checked from fader positions (0x23 ≈ −5, 0x50 ≈ +3, 0x64 ≈ +7). Qu-Pad's Reset sends all 28 bands at 0x40.
+- **Every entry in `PROC` is now verified.** Not mapped yet: 0x6B (in every delay's sync), 47/48/49 on FX sends, 56 on stereo outputs, 5E on groups. Then the Qu-Pad-only features (FX settings, routing, scenes).
+- The UI's processing controls have been tested against `--demo` and the mixer's writes with `QuMixer.set_proc`, but not yet by clicking the app against the real desk.
 
 ## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
 **Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.

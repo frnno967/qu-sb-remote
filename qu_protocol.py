@@ -129,8 +129,8 @@ PROC = [
     # raw 0-64 (top), 64 = 85.0 ms; Qu-Pad sets finer times, which the mixer reports rounded to these steps.
     # Checked on an input; the same scale is assumed for outputs. 0x6B is in every delay's sync, meaning unknown.
     _p(0x6C, 'delay', 'Time', 'lin', min=0, max=85, top=64, unit='ms', verified=True),
-    _p(0x71, 'geq', 'In', 'bool'),
-    _p(0x70, 'geq', 'Band', 'bip', max=12, unit='dB'),        # VX = band 0-27
+    _p(0x71, 'geq', 'In', 'bool', verified=True),
+    _p(0x70, 'geq', 'Band', 'bip', max=12, unit='dB', verified=True),   # VX = band 0-27 (0 = 31 Hz)
 ]
 PROC_BY_ID = {d['id']: d for d in PROC}
 GEQ_ID = 0x70
