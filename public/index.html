@@ -1091,6 +1091,9 @@ function secPeq(c, body) {
   const ch = c.ch;
   body.append(eqGraph(c));
   const row = body.appendChild(el('div', 'prow'));
+  // HPF controls duplicated here (its dot is already on the graph) for channels that have an HPF
+  if (procSections(c).some(x => x.id === 'hpf'))
+    row.append(group('High-pass filter', ptoggle(ch, pdef('hpf', 'In')), pknob(ch, pdef('hpf', 'Frequency'))));
   row.append(group('PEQ', ptoggle(ch, pdef('peq', 'In'))));
   const names = { LF: 'Low', LM: 'Low-mid', HM: 'High-mid', HF: 'High' };
   for (const b of ['LF', 'LM', 'HM', 'HF']) {
