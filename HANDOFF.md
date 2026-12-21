@@ -165,6 +165,13 @@ Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit c
 - **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
 - **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (type/params beyond the delay tap), routing and patching, scenes.
 
+## Candidate feature — RTA spectrum overlay on the EQ screen (not started)
+Idea: draw a live spectrum behind the PEQ curve, like the X32's EQ window. **Feasible over MIDI** — the Qu runs a **31-band (⅓-octave) RTA** (the firmware has an FFT engine), and those band values are **already in the `0x13` meter block we decode**, in the tail past value ~640 ("a 31-band RTA… the app doesn't use", per the protocol doc's meter layout). Decode is the same 16-bit / 7-in-8 format as the level meters.
+
+**Key limitation vs the X32:** the Qu has **one shared RTA fed by the PAFL (solo) bus**, not an independent per-channel FFT. So the overlay can only show the spectrum of the **currently PAFL'd** channel — one at a time, and whatever is soloed. Two ways to build it: (a) a PAFL-follows overlay (side-effect-free — shows the RTA only when a channel is soloed); or (b) an optional "auto-PAFL when the EQ screen opens" toggle (X32-like feel, but it solos the channel → changes the PAFL/headphone/monitor bus; default off). Resolution is 31 bars (coarser than the X32's FFT) but useful for EQ.
+
+**Before building:** verify the RTA decode on the desk — find the exact offset/count of the 31 bands in the meter block (doc says 640+, never actually parsed), PAFL a channel and confirm the values track that source. Then it's mostly front-end (draw bars behind the curve in `renderProc`/the EQ section of `index.html`).
+
 ## How to map a setting (screen mirroring, the method used so far)
 1. **Mirror the iPad.** The iPad is connected to the Mac by USB. Run `osascript -e 'tell application "QuickTime Player" to new movie recording'`, then the user picks **iPad** as the camera with the arrow next to the record button (QuickTime's scripting can't select it). Mirroring only shows the screen: **the user has to move Qu-Pad's controls.**
 2. **Find the window number.** Use a few lines of Swift with `CGWindowListCopyWindowInfo` and look for the owner "QuickTime Player" and the window "Movie Recording". It was 446 last time. `screencapture -x -o -l <n> out.png` grabs just that window; Terminal already has Screen Recording permission.
