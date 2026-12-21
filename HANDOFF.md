@@ -1,4 +1,4 @@
-# Qu-SB Remote – handoff notes (updated 2026-12-21, end of the mapping session)
+# Qu-SB Remote – handoff notes (updated 2026-12-21, after the firmware-analysis session)
 
 Paste this into a new Claude Code session to continue the work.
 
@@ -106,7 +106,7 @@ The PROC button on a strip opens HPF, gate, PEQ, compressor, delay and (on outpu
 
 ## The official MIDI protocol doc (got it 2026-12-21)
 A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It earlier 403'd to curl but downloads with a browser User-Agent, from the Qu-SB resources page:
-`https://www.allen-heath.com/hardware/qu/qu-classic/qu-sb/resources/` → `.../content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf`. (The firmware zip `QuSBUpdtV1_97_4574.zip` on the same page is readable bare-metal ARM Cortex-M with no symbols — not worth disassembling now the doc exists.) The PDF is A&H copyright, so it's **not committed** here.
+`https://www.allen-heath.com/hardware/qu/qu-classic/qu-sb/resources/` → `.../content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf`. The firmware zip `QuSBUpdtV1_97_4574.zip` is on the same page (see the firmware section below). The PDF is A&H copyright, so it's **not committed** here.
 
 **It confirms** the whole processing map above (HPF, Polarity, PEQ, Gate, Comp, Delay, GEQ IDs and ranges) and the meter block layout/encoding. Keep the PDF handy as the source of truth.
 
@@ -115,10 +115,26 @@ A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It ear
 - **PEQ gain range (OPEN).** The doc says raw 00–7F = **−12…+12 dB** (0 dB = 0x40); the code uses **±15** (marked verified by the Mac session). The Qu desk PEQ is ±15 in hardware, so the doc may be simplified. **To resolve:** set a PEQ band's gain to max in the app and read what Qu-Pad shows (a mixer write — ask first). Until then the code keeps ±15.
 - **VX note:** the doc shows processing *value* messages using VX 07 and only the In/Out switches using VX 00. The app sends VX 00 for all and it works on the desk, so the mixer evidently ignores VX for non-indexed params.
 
+## Firmware analysis (2026-12-21)
+Full read-only analysis of `QuSBUpdtV1_97_4574.QUU` (unzipped from the firmware zip). It is **unencrypted** but has **no symbols**, so this is strings/tables, not a disassembly. Tools available: `binwalk`, `objdump`, `capstone` (no Ghidra/radare2). The extracted files live **outside the repo** (`/tmp/.../scratchpad/fw/`); nothing from A&H is committed.
+
+**Image structure.** 5.83 MB. Bare-metal **ARM Cortex-M** app loaded at `0x1A000000` (file_offset = virtual − 0x1A000000). Built **2022-02-17**; code copyright 2012–2015. Contains an **embedded ESP32 image** at `0x95F98` (the Wi-Fi coprocessor's own firmware, 1 MB flash), a **CRC32 table**, a **FAT32** driver (USB/QuDrive), and **WAV** audio near the end (sig-gen tones/samples). Visible subsystems: bootloader + external-SPI-flash loader, hard-fault handler, "MIDI over TCP" init, DHCP.
+
+**Model scope.** This `.QUU` is the **Qu-SB build only** — it names just "Qu-SB" and reports BoxID 5. A&H ships a **separate package per model** (`QuSBUpdt…`, `Qu16Updt…`, etc.). But it's the **same release/codebase built per model**: shared release notes, shared MIDI protocol doc covering the whole family, and a tell-tale `CPU ID / Audio ID / Surface ID` probe (the code is surface-aware even though the Qu-SB has no surface). The screened Qu-16/24/32 add touchscreen + motor-fader code in *their* builds; the DSP core, FX library, processing and MIDI protocol are common across the range. So firmware findings apply to all Qu Classic models.
+
+**FX engine (fully extractable).** ~13 base engines: Digital Delay, 2-Tap Digital Delay, Chorus, Flanger, Phaser, Doubler (ADT), Symphonic, Gated Verb, Gated Resonator, plus a reverb family (Hall/Room/Chamber/Plate/EMT/Ambience/Arena). An **86-entry preset library** at file offset **228014** (`0x37AAE`), 70-byte records = name + default params + engine-type bytes. Category counts: Hall 17, Plate 10, Delay 10, Gated 10, Room 6, EMT/Chamber/Arena/Slap 12, modulation (Chorus/Flange/Phaser) 10, ADT 4, Symphonic 2, plus Empty Rack / SDRAM-test slots. **FX parameter labels** are all present (Predelay, Decay Time, Diffusion, Size, Shape, Colour, Density, HF/LF Cut, HF/LF Decay, LF XOver, HF Slope, Mod Depth/Speed/Type/Width/Regen, Delay Left/Right/Mode, Echo Time, Reflection Pattern/Detail, Level). This is enough to build **FX preset selection (0x47)** and **FX parameter editing (0x48/0x49)** — the only gap is locking the `0x47` index to the library order, which needs **one anchor** (what any one FX is currently set to).
+
+**QuDrive (USB recorder).** Full FAT32 multitrack recorder/player: up to **18 tracks** (`Trk01–18.wav`), stereo capture (`QU-ST###.WAV`), playback, soundcheck, under `/AHQu/USBMtk` and `/AHQu/USBRec`. Transport is driven **internally** by `UTH_CMD_USBREC/STREC` commands (StartRecord/StopRecord/SetRecordPath/Pause). **No evidence incoming MMC maps to these** — see the transport-bar section. QuDrive's realtime control most likely lives in the Qu-Pad protocol (TCP 51326), unmapped.
+
+**Confirmed present in the mixer but NOT reachable over MIDI** (so not app-addable without the Qu-Pad protocol): **ducker**, **direct outs** (with follow-fader/mute options) and **inserts**, **signal generator / talkback**, **scene store** and **library/show management**. The DSP chain the firmware implements per channel is HPF, 4-band PEQ, Gate, Compressor, Ducker, Delay (+ GEQ on outputs) — all already in the app except the ducker.
+
+## MMC transport bar — added (2026-12-21, committed `e9343d2`)
+Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machine Control**: `F0 7F 7F 06 TC F7`, TC = Stop 01 / Play 02 / FF 04 / Rew 05 / Record 06 / Pause 09 (`MMC_TC` + `QuMixer.send_mmc` in `qu_protocol.py`; server message `{t:'mmc',cmd:'play'|'record'|…}`; buttons flash on press). **Caveat (important):** the firmware drives QuDrive via internal `UTH_CMD_USBREC` commands, and I found **no proof incoming MMC reaches them** — MMC on the Qu is primarily the soft-key/on-screen function that sends transport *out* to a DAW. So this reliably drives a **connected DAW** and *may or may not* drive the internal **QuDrive** recorder. There is **no transport status back over MIDI**, so the buttons are one-way (can't light "recording"). **To settle it:** plug a USB drive into the desk, open the USB screen, hit Record in the app, and see if it records — then confirm the feature or relabel it DAW-only.
+
 ## Still not mapped
 | ID | Where it appears (values) | Known so far |
 |---|---|---|
-| 0x47 | FX 1–4 (one value each) | FX type? Not in the MIDI doc |
+| 0x47 | FX 1–4 (one value each) | **FX preset index** into the firmware's 86-entry preset library (see firmware section). Not in the MIDI doc; index→name needs one anchor to lock |
 | 0x56 | stereo outputs 0x64–0x6D, VX 07 (0x25 = centre); also channel 0x04 | balance? Not in the MIDI doc |
 
 **Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
@@ -129,11 +145,14 @@ The send (bus) view now has per-strip **Assign** (NRPN 0x55) and **Pre/Post** (0
 ## DCA / Mute-group assign added (2026-12-21)
 The **DCA & Mute Grp** layer gives each group master an **ASSIGN** button that opens a panel of source channels to toggle membership. DCA = NRPN 0x40, mute group = 0x5C; unlike sends, the **group index and on/off bit are both in VA** (`grp | 0x40` when on), VX = 07. The mixer reports membership as four messages per channel (one per group). State dicts `dca` and `mg` (keyed by group 0-3). Server messages `{t:'dca',ch,grp,on}` / `{t:'mg',...}`, both → `set_group_assign`. **DCA write verified on the desk** (Input 3 into DCA 1, read back, restored). DCA/mute-group membership is kept per-channel (not stereo-linked). Mute-group/DCA *master* mute & level already work via the generic mute/fader on those master strips.
 
+## Mono meter fix (2026-12-21, committed `b679b0a`)
+Mono channels (all inputs, mono mixes 1–4) were drawing their single level into **two** identical bars, so they looked stereo. `map_meters` returns `(v, v, …)` for mono blocks; the UI now renders **one** bar for mono and **two** (real L/R) only for true-stereo channels. `STEREO_METER_CHANNELS` in `qu_protocol.py` is derived from `METER_LAYOUT` (`st_in`/`st_mix` kinds = ST 1–3, stereo mixes, Main LR, groups, matrix) and each channel carries a `stereo` flag; `index.html` emits 1 or 2 `.bar` elements accordingly.
+
 ## Input source selector added (2026-12-21)
 Each input's gain box has a small button cycling **Local → dSNAKE → USB** (NRPN 0x57 preamp source, 0x12 USB source, both VX 00; added to WRITABLE_PARAMS). The gain control already follows these. **Verified on the desk** (Input 3 preamp-source and USB-source toggles round-trip). dSNAKE pad (0x59) not surfaced (no stage box on this desk to test).
 
 ## FX tap tempo — blocked on the FX-type map (not shipped)
-Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit coarse/fine per VX 0–23), and **0x47 = FX type** (values 21/11/53/48 on the 4 units). The doc's "delay tap = VX 05 (L), 07 (R), link = 06" only applies **when the FX is a delay**; for a reverb those VX are other params, so a blind TAP would corrupt it. We have NOT mapped which 0x47 values are delays, so tap tempo is unsafe to ship. The conversion is known: FX time is logarithmic, 14-bit = round(8753 + 2030·log2(ms/100)), clamped 0–16383 (5 ms→0, 100 ms→8753, 1.36 s→16383); send 0x49 (LSB=val&0x7F) then 0x48 (MSB=val>>7) at VX 05 (and 07). **Next:** map 0x47 type values (change FX type in Qu-Pad and read the name) OR have the user say which FX slots are delays, then show TAP only on those.
+Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit coarse/fine per VX 0–23), and **0x47 = FX type** (values 21/11/53/48 on the 4 units). The doc's "delay tap = VX 05 (L), 07 (R), link = 06" only applies **when the FX is a delay**; for a reverb those VX are other params, so a blind TAP would corrupt it. We have NOT mapped which 0x47 values are delays, so tap tempo is unsafe to ship. The conversion is known: FX time is logarithmic, 14-bit = round(8753 + 2030·log2(ms/100)), clamped 0–16383 (5 ms→0, 100 ms→8753, 1.36 s→16383); send 0x49 (LSB=val&0x7F) then 0x48 (MSB=val>>7) at VX 05 (and 07). **Next:** the firmware preset library (firmware section) now gives every 0x47 preset's name and engine, so one anchor (what one FX is set to) locks the index → we can classify delays by name and show TAP only on those. Alternatively have the user say which FX slots are delays.
 
 - **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
 - **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (type/params beyond the delay tap), routing and patching, scenes.
