@@ -10,7 +10,8 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 - **Level meters** next to every fader, with peak hold
 - **Processing screens** (the **PROC** button on a strip): HPF and polarity, 4-band PEQ with a response curve, gate and compressor with transfer curves, delay, and the 28-band graphic EQ on outputs. Checked against Qu-Pad on a real Qu-SB: see below.
 - **Stereo linking** of input pairs (1+2, 3+4, …), shown and set on the desk itself
-- **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone.
+- **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone. Each strip also shows **ON/OFF** (whether it feeds this mix) and **PRE/POST** (send taken before or after the fader); an unassigned channel's send fader is dimmed.
+- **Main LR routing:** on the *Main LR* view, each source has a **→ LR** toggle for whether it feeds the main mix.
 - **Finds your mixer automatically.** Pick it from a list.
 - Channel names are read from the mixer. Click a name to rename it (6 characters max).
 - Scene recall (1–100)

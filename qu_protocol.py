@@ -43,7 +43,9 @@ BUSES = [
 
 
 def blank_state():
-    return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}, 'geq': {}} for c in CHANNELS}
+    # asn = mix/grp/FX send assign on/off (key = send VX); pp = send pre/post (key = send VX, 1 = pre)
+    return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}, 'geq': {},
+                      'asn': {}, 'pp': {}} for c in CHANNELS}
 
 
 # Per-channel parameters kept in state[ch]['p'][id] (NRPN parameter IDs from the Qu MIDI protocol)
@@ -56,6 +58,7 @@ CH_PARAMS = {
     0x52: 'trim',           # USB-source trim, 00-7F = -24..+24 dB, 40 = 0 dB
     0x54: 'stereo trim',    # ST1-3 trim, same range
     0x51: 'PAFL (solo)',    # 0 off / 1 on, VX 07 (the mixer reports changes, e.g. when another solo cancels it)
+    0x18: 'LR assign',      # 0 off / 1 on, VX 07 — whether the source feeds Main L/R
 }
 # ---------- channel processing ----------
 # Which channel kinds have each processing section, as reported in a real Qu-SB's full sync (fw 1.97).
@@ -141,7 +144,7 @@ GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '3
 
 # dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
-WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51}
+WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18}
 
 
 # ---------- meters ----------
@@ -340,6 +343,16 @@ class QuMixer:
     def set_send(self, ch, vx, v): self._nrpn_out(ch, 0x20, v, vx); self._apply(ch, 'send', v, vx)
     def set_pan(self, ch, vx, v): self._nrpn_out(ch, 0x16, v, vx); self._apply(ch, 'pan', v, vx)
 
+    def set_assign(self, ch, vx, on):
+        """Route a source into a mix/group/FX send (NRPN 0x55, VX = send index)."""
+        v = 1 if on else 0
+        self._nrpn_out(ch, 0x55, v, vx); self._apply(ch, 'asn', v, vx)
+
+    def set_prepost(self, ch, vx, pre):
+        """Send pre- or post-fader for one mix/group/FX send (NRPN 0x50, VX = send index; 1 = pre)."""
+        v = 1 if pre else 0
+        self._nrpn_out(ch, 0x50, v, vx); self._apply(ch, 'pp', v, vx)
+
     def set_param(self, ch, pid, va, vx):
         if pid not in WRITABLE_PARAMS: return
         self._nrpn_out(ch, pid, va, vx)
@@ -406,6 +419,8 @@ class QuMixer:
                 if pid == 0x17: self._apply(ch, 'fader', va)
                 elif pid == 0x20: self._apply(ch, 'send', va, v)
                 elif pid == 0x16: self._apply(ch, 'pan', va, v)
+                elif pid == 0x55: self._apply(ch, 'asn', va, v)
+                elif pid == 0x50: self._apply(ch, 'pp', va, v)
                 elif pid in CH_PARAMS or pid in DS_PARAMS: self._apply_param(ch, pid, va, v)
                 elif pid == GEQ_ID: self._apply(ch, 'geq', va, v)
                 elif pid in PROC_BY_ID: self._apply(ch, 'p', va, pid)

@@ -123,6 +123,9 @@ A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It ear
 
 **Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
 
+## Routing controls added (2026-12-21)
+The send (bus) view now has per-strip **Assign** (NRPN 0x55) and **Pre/Post** (0x50) toggles, and the Main LR view has an **LR assign** (0x18) toggle, for source channels (input/stereo/FX-ret). All use the bus's existing send VX (mixes 00–06, groups 08–0B, FX 10–13). Read-back verified against the real desk (read-only): Input 3 reports assign/pre-post for all mixes/groups/FX and LR assign on VX 07; on this desk the mix sends are pre-fader. Writing these to the desk is not yet tested but uses the same NRPN path as the (verified) delay/HPF writes. Mock mixer simulates and links them. Server messages: `{t:'assign',ch,vx,on}`, `{t:'prepost',ch,vx,pre}`; LR assign goes via `{t:'param',id:0x18}`. State dicts: `asn` and `pp` (keyed by send VX), LR assign in `p[0x18]`.
+
 - **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
 - **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (type/params beyond the delay tap), routing and patching, scenes.
 

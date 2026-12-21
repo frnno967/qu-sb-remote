@@ -14,7 +14,7 @@ DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass'
               'Gtr 1', 'Gtr 2', 'Keys L', 'Keys R', 'Vox 1', 'Vox 2', 'Vox 3', 'Pastor']
 DEMO_LINKS = {10}       # desk-linked pairs at start, by zero-based left input: Keys L + Keys R (11+12)
 # Parameters a desk link copies to the partner input. Pan and solo stay separate per channel.
-LINKED_PARAMS = {0x17, 0x20, 0x19, 0x69, 0x52} | {d['id'] for d in PROC}   # fader, sends, gain, 48V, trim, processing
+LINKED_PARAMS = {0x17, 0x20, 0x19, 0x69, 0x52, 0x55, 0x50, 0x18} | {d['id'] for d in PROC}  # fader, sends, gain, 48V, trim, assign/pre-post/LR, processing
 PROC_IDS = {d['id'] for d in PROC if d['id'] != GEQ_ID}     # processing settings travel with VX 00 (GEQ: VX = band)
 # Processing defaults as a real Qu-SB reports them (fw 1.97), by parameter ID
 PROC_DEFAULTS = {0x01: 0x40, 0x02: 0x15, 0x03: 0x38, 0x04: 0x00, 0x05: 0x40, 0x06: 0x2A, 0x07: 0x35,
@@ -43,16 +43,23 @@ def _initial_state():
                      for b in BUSES if b['vx'] is not None},
             'pan': {0x07: 0x25},
             'p': {},
+            # assign: mostly on; drop a couple of channels from Mix 1 to show OFF. pre/post: a few pre.
+            'asn': {b['vx']: (0 if (is_live and b['vx'] == 0 and i in (6, 7)) else 1)
+                    for b in BUSES if b['vx'] is not None} if c['kind'] in ('input', 'stereo', 'fxret') else {},
+            'pp': {b['vx']: (1 if (is_live and i in (11, 12) and b['vx'] < 4) else 0)
+                   for b in BUSES if b['vx'] is not None} if c['kind'] in ('input', 'stereo', 'fxret') else {},
         }
         if c['kind'] == 'input':
             dsnake = i >= 16                       # pretend 17-32 come from a dSNAKE stage box
             st[c['ch']]['p'] = {0x57: 1 if dsnake else 0, 0x12: 0, 0x69: 1 if i in (0, 1) else 0,
-                                0x19: 0x50 if i < 16 else 0x30, 0x51: 0, 0x52: 0x40}
+                                0x19: 0x50 if i < 16 else 0x30, 0x51: 0, 0x52: 0x40,
+                                0x18: 0 if i == 7 else 1}   # Bass (i=7) not assigned to Main LR, as a demo
             if dsnake: st[c['ch']]['p'][0x5D] = i - 16
         elif c['kind'] == 'stereo':
-            st[c['ch']]['p'] = {0x54: 0x40, 0x51: 0}
+            st[c['ch']]['p'] = {0x54: 0x40, 0x51: 0, 0x18: 1}
         elif c['kind'] != 'mutegroup':
             st[c['ch']]['p'] = {0x51: 0}
+            if c['kind'] in ('fxret', 'group'): st[c['ch']]['p'][0x18] = 1
         st[c['ch']]['geq'] = {}
         for sec in PROC_SECTIONS:
             if c['kind'] not in sec['kinds']: continue
@@ -120,6 +127,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
         x, y = st[ch], st[to]
         if pid == 0x17: y['fader'] = va = x['fader']
         elif pid == 0x20: y['send'][vx] = va = x['send'].get(vx, 0)
+        elif pid == 0x55: y['asn'][vx] = va = x['asn'].get(vx, 1)
+        elif pid == 0x50: y['pp'][vx] = va = x['pp'].get(vx, 0)
         elif pid in x['p']: y['p'][pid] = va = x['p'][pid]
         else: return
         nrpn_all(to, pid, va, vx)
@@ -156,6 +165,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     x = st[acc['ch']]
                     if acc['id'] == 0x17: x['fader'] = acc['va']
                     elif acc['id'] == 0x20: x['send'][v] = acc['va']
+                    elif acc['id'] == 0x55: x['asn'][v] = acc['va']
+                    elif acc['id'] == 0x50: x['pp'][v] = acc['va']
                     elif acc['id'] == 0x16: x['pan'][v] = acc['va']
                     elif acc['id'] == GEQ_ID: x['geq'][v] = acc['va']
                     elif acc['id'] in ds: ds[acc['id']][v] = acc['va']
@@ -181,6 +192,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     for band, va in x['geq'].items(): nrpn(c['ch'], GEQ_ID, va, band)
                     if c['kind'] in ('input', 'stereo', 'fxret'):
                         for vx, v in x['send'].items(): nrpn(c['ch'], 0x20, v, vx)
+                        for vx, v in x.get('asn', {}).items(): nrpn(c['ch'], 0x55, v, vx)
+                        for vx, v in x.get('pp', {}).items(): nrpn(c['ch'], 0x50, v, vx)
                         nrpn(c['ch'], 0x16, x['pan'][0x07], 0x07)
                 for pid, socks in ds.items():
                     for sock, va in socks.items(): nrpn(0x20, pid, va, sock)
