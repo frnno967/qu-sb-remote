@@ -8,7 +8,7 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 - **Preamp gain** for each input, with a signal light for setting levels. Works with local inputs and dSNAKE stage-box inputs (shown as "DS n"). Channels fed from USB and the ST inputs get a trim control instead.
 - **Phantom power (48V)** for each input, switched with one tap
 - **Level meters** next to every fader, with peak hold
-- **Processing screens** (the **PROC** button on a strip): HPF and polarity, 4-band PEQ with a response curve, gate and compressor with transfer curves, delay, and the 28-band graphic EQ on outputs. *Read-only on a real mixer for now: see below.*
+- **Processing screens** (the **PROC** button on a strip): HPF and polarity, 4-band PEQ with a response curve, gate and compressor with transfer curves, delay, and the 28-band graphic EQ on outputs. Checked against Qu-Pad on a real Qu-SB: see below.
 - **Stereo linking** of input pairs (1+2, 3+4, …), shown and set on the desk itself
 - **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone.
 - **Finds your mixer automatically.** Pick it from a list.
@@ -77,11 +77,14 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
   This uses a second connection on Qu-Pad's port (51326), because the MIDI protocol has no link command. It sits alongside Qu-Pad and doesn't use up the single MIDI connection.
   If that connection can't be made (for example with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
 
-## Processing screens: not verified yet
+## Processing screens
 Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in. On the EQ curve, drag a band's dot to set its frequency (left/right) and gain (up/down), and scroll over it to change its width; the grey dot is the HPF frequency. On the gate and compressor curves, drag the dot left/right to set the threshold.
-The mixer reports all of these settings over MIDI, but A&H doesn't document which number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) is matched from default values and **not yet checked on a real desk**.
-So on a real mixer the screens **show** the desk's settings but don't change them. Start the app with `--allow-unverified` to try changing them anyway; a change could land on the wrong setting. In `--demo` everything works.
-Once a parameter has been checked, set `'verified': True` on its entry and it becomes editable.
+A&H doesn't document which MIDI number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) was worked out by changing each setting in Qu-Pad and comparing what Qu-Pad shows with what the mixer reports. Every setting on these screens has been checked that way on a Qu-SB (firmware 1.97). Writing from the app's protocol code was tested on the desk for the PEQ, HPF, gate, compressor and delay (not yet for polarity and the GEQ, nor by clicking the app's screens).
+- **Fixed steps, as in Qu-Pad:** PEQ width (25 steps, 1.5 to 1/9 octave, with shelf on the low and high bands) and compressor ratio (17 steps, 1:1 to ∞).
+- **MIDI is coarser than Qu-Pad:** the mixer reports each setting in 128 steps, so a value set in Qu-Pad (for example 200 Hz) may show here as the nearest step (196 Hz). Delay goes up to 85 ms in steps of about 1.3 ms.
+- **Not available over MIDI:** the ducker, and anything else not on these screens (FX settings, routing). Those may only be reachable through Qu-Pad's own protocol.
+
+A parameter whose entry isn't marked `verified: True` stays read-only on a real mixer unless the app is started with `--allow-unverified`. All current ones are verified. In `--demo` everything works.
 
 ## Meters
 The meter layout has been checked against a real Qu-SB (firmware 1.97). A&H's document describes it only roughly: values are 16-bit little-endian, and a stereo channel sends a full block for L followed by one for R.
