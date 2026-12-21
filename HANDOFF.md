@@ -1,16 +1,23 @@
-# Qu-SB Remote – handoff notes (2026-12-20)
+# Qu-SB Remote – handoff notes (updated 2026-12-21)
 
 Paste this into a new Claude Code session to continue the work.
 
+## Where the code is
+- **GitHub (source of truth):** https://github.com/frnno967/qu-sb-remote (public, branch `main`), owned by the user's personal account **frnno967**.
+- **Mac:** `~/qu-sb-remote` is a clone with `origin` set up. `gh` is installed at `~/bin/gh` (not on PATH; no Homebrew) and signed in as frnno967.
+- **Ubuntu:** the app currently runs from `~/Downloads/qu-sb-remote/`, which is an **older copy without the desk-link work**. Replace it with a clone: `git clone https://github.com/frnno967/qu-sb-remote.git`.
+- **Commit identity:** `frnno967 <73573576+frnno967@users.noreply.github.com>`, set per repo with `git config user.name` / `user.email`. The account blocks pushes that expose the user's real email, so always use the noreply address.
+
 ## The project
 - A browser-based remote for an Allen & Heath **Qu-SB** mixer. It is **Python only** (standard library, Python 3.8+); the Node version was dropped.
-- The app runs on the user's **Ubuntu** computer, which is on **Wi-Fi**. The code lives there in `~/Downloads/qu-sb-remote/`.
+- The app runs on the user's **Ubuntu** computer, which is on **Wi-Fi**.
 - Files:
   - `server.py`: web server, WebSocket bridge and settings
   - `qu_protocol.py`: Qu MIDI protocol
   - `discovery.py`: finds mixers on the network
   - `public/index.html`: the whole UI
   - `mock_mixer.py`: simulated mixer (`--demo`)
+  - `qu_link.py`: desk stereo links over Qu-Pad's protocol (TCP 51326); also a CLI (`--ip`, `--set 7 on|off`)
   - `qu_probe.py`: read-only test against a real mixer
   - `linux_launcher.py`: Linux app-menu launcher
 - The app, launcher, auto-exit and network discovery all work.
@@ -23,6 +30,7 @@ Paste this into a new Claude Code session to continue the work.
 ## User preferences
 - **No confirmation prompts for phantom power.**
 - **Ask before sending anything that changes settings on the mixer.** Read-only captures and requests are fine.
+- Ask before pushing to GitHub or doing anything else outward-facing.
 
 ## Done so far
 1. **Fixed the meter decoding in `qu_protocol.py`.** This was checked against a real capture and then in the app by the user ("meters looked good").
@@ -60,8 +68,12 @@ Paste this into a new Claude Code session to continue the work.
      - Heartbeat: UDP `7F 25 00 00` to the mixer's UDP port every second, or the mixer closes TCP after ~6 s. The mixer streams meters to the client UDP port (~150 packets/s), which the app leaves unread.
    - Tested on the real desk: linking and unlinking 7+8 worked (user approved). The link state reads back correctly.
    - `qu_link.py` (new): `DeskLink` asyncio class plus a CLI. `server.py` connects it alongside MIDI; the link button uses the desk link (`linkMode: 'desk'`) and falls back to the old app-only link when it can't connect (demo). The app-side copying of fader/gain/mute to the partner stays in place in both modes. README updated.
-   - Server end-to-end check (read-only) reported 1+2 as a desk link. **Not yet done:** the user clicking the link button in the app against the real desk, and copying the updated files to the Ubuntu computer.
+   - Server end-to-end check (read-only) reported 1+2 as a desk link; `--demo` falls back to app-only links. **Not yet done:** the user clicking the link button in the app against the real desk.
 
-## Remaining
-- Copy `server.py`, `qu_link.py`, `public/index.html` and `README.md` to `~/Downloads/qu-sb-remote/` on Ubuntu and test the link button there.
-- Possibly: simulate the desk link in `mock_mixer.py` for `--demo`.
+5. **Published to GitHub** (2026-12-21): added `.gitignore` (Python cache, `config.json`, probe logs, captures) and pushed to frnno967/qu-sb-remote. `qu_link.py`'s default `--ip` is now the Qu factory default 192.168.1.70; use `--ip 192.168.0.163` for this mixer.
+
+## Next
+1. On Ubuntu, clone the repo (above), start the app, and test the link button: link and unlink 7+8 while watching the desk, and check 1+2 shows as linked (purple).
+2. Watch for double changes while a pair is desk-linked: the app still copies fader/gain/mute to the partner, which the desk also does. If anything looks off, skip the app-side copying when `linkMode` is `'desk'` (`partnerOf()` in `public/index.html`).
+3. Possibly: simulate the desk link in `mock_mixer.py` so `--demo` can show it.
+4. Unknowns: the Qu-Pad protocol is undocumented and was only checked on Qu-SB firmware 1.97; other models or firmware may differ (the app then falls back to app-only links).
