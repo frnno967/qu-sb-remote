@@ -163,6 +163,8 @@
   .pgroup { background: var(--panel2); border-radius: 8px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
   .pgroup h3 { margin: 0; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; align-self: flex-start; }
   .pgroup .prow { justify-content: center; }
+  .prow.eqrow { align-items: stretch; }                       /* PEQ page: all groups the same height */
+  .eqrow > .pgroup > .prow { flex: 1; align-items: center; }  /* centre short contents (e.g. the PEQ toggle) */
   .pk { display: flex; flex-direction: column; align-items: center; width: 70px; gap: 2px; }
   .pk .knob { width: 46px; height: 46px; }
   .pk .pl { font-size: 10px; color: var(--dim); }
@@ -1090,7 +1092,7 @@ function secGate(c, body) {
 function secPeq(c, body) {
   const ch = c.ch;
   body.append(eqGraph(c));
-  const row = body.appendChild(el('div', 'prow'));
+  const row = body.appendChild(el('div', 'prow eqrow'));
   // HPF controls duplicated here (its dot is already on the graph) for channels that have an HPF
   if (procSections(c).some(x => x.id === 'hpf'))
     row.append(group('High-pass filter', ptoggle(ch, pdef('hpf', 'In')), pknob(ch, pdef('hpf', 'Frequency'))));
