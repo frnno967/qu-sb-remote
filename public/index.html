@@ -895,7 +895,13 @@ function ptoggle(ch, d, label, after) {
   if (!d) return null;
   const b = el('button', 'ptg', label || d.name);
   b.disabled = !canWrite(d);
-  const draw = () => { b.classList.toggle('on', praw(ch, d) === 1); if (after) after(); };
+  const onOff = !label && d.name === 'In';   // section enable switches read ON / OFF rather than "In"
+  const draw = () => {
+    const on = praw(ch, d) === 1;
+    b.classList.toggle('on', on);
+    if (onOff) b.textContent = on ? 'ON' : 'OFF';
+    if (after) after();
+  };
   draw(); preg(pk(ch, d), draw);
   b.onclick = () => psend(ch, d, praw(ch, d) === 1 ? 0 : 1);
   return b;

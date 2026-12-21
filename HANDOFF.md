@@ -158,6 +158,7 @@ Mono channels (all inputs, mono mixes 1–4) were drawing their single level int
 
 ## PEQ page UI tweaks (2026-12-21, `6fe58e5`, `475eb5a`)
 - **HPF controls on the PEQ page:** channels with an HPF (input/stereo/FX-ret) show a **High-pass filter** group (In toggle + Frequency knob) first in the PEQ controls row, next to the HPF dot already on the EQ graph — no tab switch needed. Output buses (no HPF) unchanged. Guarded by `procSections(c).some(x => x.id === 'hpf')` in `secPeq`.
+- **ON/OFF enable buttons:** section enable switches (HPF, Gate, PEQ, Comp, Delay, GEQ) read **ON** when engaged and **OFF** when not, instead of "In". Done in `ptoggle` for params named `In` with no explicit label; labelled toggles (e.g. Polarity "Ø Invert") unchanged.
 - **Equal-height boxes:** the PEQ row has class `eqrow` (`align-items: stretch`, inner `.prow` centred), so the PEQ enable box matches the band boxes (all 118 px in demo). Scoped to the PEQ row only.
 
 ## Input source selector added (2026-12-21)
