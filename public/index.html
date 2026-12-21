@@ -635,8 +635,15 @@ const pk = (ch, d, vx) => d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}
 function sectionOn(ch, sec) { const d = pdef(sec, 'In'); return !!d && praw(ch, d) === 1; }
 function preg(key, fn) { (pui[key] = pui[key] || []).push(fn); }
 
+// 'steps' scale (PEQ width): raw <-> index into d.steps on a grid of d.grid steps, starting d.first steps up
+const stepIdx = (d, v) => Math.max(0, Math.min(d.steps.length - 1, Math.round(v * d.grid / 127) - d.first));
+const stepRaw = (d, i) => Math.round((Math.max(0, Math.min(d.steps.length - 1, i)) + d.first) * 127 / d.grid);
+// 'enum' scale: raw values per option in d.values (else 0, 1, 2...)
+const enumRaw = (d, i) => d.values ? d.values[i] : i;
+const enumIdx = (d, v) => d.values ? d.values.indexOf(v) : v;
 function pval(d, v) {
   switch (d.scale) {
+    case 'steps': return d.steps[stepIdx(d, v)];
     case 'lin': return d.min + v * (d.max - d.min) / 127;
     case 'bip': return Math.max(-d.max, Math.min(d.max, (v - 64) * d.max / 63));
     case 'log': return d.min * Math.pow(d.max / d.min, v / 127);
@@ -650,12 +657,14 @@ function pinv(d, x) {
     case 'lin': return (x - d.min) * 127 / (d.max - d.min);
     case 'bip': return 64 + x * 63 / d.max;
     case 'log': return 127 * Math.log(x / d.min) / Math.log(d.max / d.min);
+    case 'steps': { let b = 0; d.steps.forEach((w, i) => { if (Math.abs(Math.log(w / x)) < Math.abs(Math.log(d.steps[b] / x))) b = i; }); return stepRaw(d, b); }
   }
   return x;
 }
 function pfmt(d, v) {
   if (d.scale === 'bool') return v ? 'On' : 'Off';
-  if (d.scale === 'enum') return d.options[v] ?? 'Type ' + v;
+  if (d.scale === 'enum') return d.options[enumIdx(d, v)] ?? 'Type ' + v;
+  if (d.scale === 'steps') return d.labels[stepIdx(d, v)] + ' oct';
   const x = pval(d, v);
   if (d.scale === 'ratio') return x === Infinity ? '∞:1' : x.toFixed(x < 10 ? 1 : 0) + ':1';
   if (d.unit === 'Hz') return x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 1 : 2) + ' kHz' : x.toFixed(0) + ' Hz';
@@ -674,7 +683,7 @@ function psend(ch, d, v, vx) {
     if (d.id === GEQ_ID) (state[c].geq = state[c].geq || {})[vx] = v; else state[c].p[d.id] = v;
     const key = pk(c, d, vx);
     (pui[key] || []).forEach(fn => fn()); refresh(key);
-    throttled(key, () => send({ t: 'proc', ch: c, id: d.id, vx: d.id === GEQ_ID ? vx : 7, v }));
+    throttled(key, () => send({ t: 'proc', ch: c, id: d.id, vx: d.id === GEQ_ID ? vx : 0, v }));
   }
 }
 
@@ -728,6 +737,8 @@ function pknob(ch, d, label, opts = {}) {
   w.innerHTML = `<span class="pl"></span><svg viewBox="0 0 36 36" class="knob"><path class="trk" d="M8.1 27.9 A13 13 0 1 1 27.9 27.9"/><path class="val"/><line class="ptr" x1="18" y1="18" x2="18" y2="7"/></svg><span class="pv"></span>`;
   w.querySelector('.pl').textContent = label || d.name;
   const val = w.querySelector('.val'), ptr = w.querySelector('.ptr'), pv = w.querySelector('.pv'), svg = w.querySelector('svg');
+  if (d.scale === 'steps') opts = { get: () => stepIdx(d, praw(ch, d)), put: (i) => psend(ch, d, stepRaw(d, i)),
+    max: d.steps.length - 1, fmt: (i) => d.labels[i] + ' oct', step: 0.15, ...opts };
   const get = opts.get || (() => praw(ch, d)), put = opts.put || ((v) => psend(ch, d, v));
   const max = opts.max || 127, fmt = opts.fmt || ((v) => pfmt(d, v));
   const draw = () => {
@@ -770,8 +781,8 @@ function pseg(ch, d, after) {
   const w = el('div'); w.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:3px';
   w.appendChild(el('span', 'pl', d.name)).style.cssText = 'font-size:10px;color:var(--dim)';
   const seg = el('div', 'seg');
-  const btns = d.options.map((o, i) => { const b = el('button', null, o); b.disabled = !canWrite(d); b.onclick = () => psend(ch, d, i); seg.appendChild(b); return b; });
-  const draw = () => { btns.forEach((b, i) => b.classList.toggle('on', praw(ch, d) === i)); if (after) after(); };
+  const btns = d.options.map((o, i) => { const b = el('button', null, o); b.disabled = !canWrite(d); b.onclick = () => psend(ch, d, enumRaw(d, i)); seg.appendChild(b); return b; });
+  const draw = () => { btns.forEach((b, i) => b.classList.toggle('on', praw(ch, d) === enumRaw(d, i))); if (after) after(); };
   draw(); preg(pk(ch, d), draw);
   w.appendChild(seg);
   return w;
@@ -830,7 +841,7 @@ function eqGraph(c) {
     });
     const end = () => setTimeout(() => keys.forEach(k => touched.delete(k)), 300);
     dot.addEventListener('pointerup', end); dot.addEventListener('pointercancel', end);
-    if (wD && canWrite(wD)) dot.addEventListener('wheel', (e) => { e.preventDefault(); psend(c.ch, wD, praw(c.ch, wD) + (e.deltaY < 0 ? 1 : -1)); }, { passive: false });
+    if (wD && canWrite(wD)) dot.addEventListener('wheel', (e) => { e.preventDefault(); psend(c.ch, wD, stepRaw(wD, stepIdx(wD, praw(c.ch, wD)) + (e.deltaY < 0 ? 1 : -1))); }, { passive: false });
   }
   const draw = () => {
     const filters = [], peqIn = sectionOn(c.ch, 'peq');
@@ -838,7 +849,7 @@ function eqGraph(c) {
       const g = pval(pdef('peq', 'Gain', b), praw(c.ch, pdef('peq', 'Gain', b)));
       const f = pval(pdef('peq', 'Freq', b), praw(c.ch, pdef('peq', 'Freq', b)));
       const wd = pval(pdef('peq', 'Width', b), praw(c.ch, pdef('peq', 'Width', b)));
-      const td = pdef('peq', 'Type', b), shelf = td && praw(c.ch, td) === 1;
+      const td = pdef('peq', 'Type', b), shelf = td && praw(c.ch, td) !== enumRaw(td, 0);
       if (peqIn) filters.push(rbj(shelf ? (b === 'LF' ? 'ls' : 'hs') : 'bell', f, g, shelf ? 0.707 : octQ(wd)));
       dots[b].setAttribute('cx', fx(f)); dots[b].setAttribute('cy', gy(g)); dots[b].setAttribute('opacity', peqIn ? 1 : .35);
     }

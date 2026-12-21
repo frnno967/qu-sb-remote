@@ -111,6 +111,21 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 
 **For that session:** have Qu-Pad handy, and a channel whose settings can be changed for the write tests. Remember the mixer allows only one MIDI client: close the app before running captures.
 
+## Done: PEQ and HPF mapped by screen mirroring (2026-12-21, Mac)
+- **Method:** the iPad is mirrored to the Mac with QuickTime (File › New Movie Recording, camera = iPad). Mirroring only shows the screen, so the user moves the controls in Qu-Pad. `tools/param_capture.py` logs the MIDI changes, and `tools/mirror_watch.py` screenshots the QuickTime window 0.4 s after each burst of changes (`screencapture -l <window number>`; Terminal already has Screen Recording permission). Raw values and Qu-Pad's display are then paired by timestamp. Captures are in `~/qu-sb-captures/` on the Mac.
+- **Confirmed and marked `verified: True`** (CH3 = MIDI channel 0x22):
+  - PEQ In 0x11.
+  - Gain 01/05/09/0D: 64 = 0 dB, 0 = −15, 127 = +15.
+  - Freq 02/06/0A/0E: log 20 Hz–20 kHz.
+  - Width 03/07/0B/0F: 25 fixed steps, 1.5 … 1/9 oct (`PEQ_WIDTHS`). LM/HM: raw = round(i·127/24). LF/HF: raw = round((i+1)·127/25), so 0x05 = 1.5 oct.
+  - Type 04 (LF): bell 0, shelf 6. Type 10 (HF): bell 0, shelf 7. In Qu-Pad, shelf is the bottom end of the width slider; the width value is kept.
+  - HPF In 0x14, Freq 0x13: log 20 Hz–2 kHz.
+- **The formulas are exact.** After the app wrote raw values, Qu-Pad showed exactly the predicted 62.7 Hz, 196 Hz, 2.53 kHz, 9.86 kHz and 98.6 Hz. The mixer keeps finer values than MIDI's 7 bits: Qu-Pad set 63/200/2.50k/10.00k/100 Hz, which the mixer reports as the same raw values. So MIDI can't restore the exact originals; Qu-Pad's Reset can.
+- **Bug fixed:** processing parameters travel with **VX 00**, not 07. Every processing ID in the sync uses 00 (fader 0x17/0x18 and 0x56 use 07). `set_proc`, `server.py` and the UI now send 00; the simulated mixer reports processing with 00.
+- **First real write test passed:** the 14 original CH3 values were written with `QuMixer.set_proc`; Qu-Pad updated live and a fresh snapshot matched the "before" snapshot exactly. The UI's PEQ controls haven't been clicked against the real desk yet.
+- `tools/headless_check.py`: stdlib Chrome DevTools driver to check the UI against `--demo` (run JS, read values and exceptions, screenshot).
+- **Next with the same method:** HPF polarity (0x6A), gate, compressor, delay and GEQ (on a mix), then the unknown IDs (47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
+
 ## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
 **Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.
 

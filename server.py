@@ -194,7 +194,7 @@ def on_client_message(m):
     elif t == 'proc':
         d = PROC_BY_ID.get(int(m.get('id', -1)))
         if d and (d['verified'] or proc_unlocked()):
-            mixer.set_proc(ch, d['id'], v, int(m.get('vx', 7)))
+            mixer.set_proc(ch, d['id'], v, int(m.get('vx', 0)))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app

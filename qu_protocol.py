@@ -68,18 +68,28 @@ PROC_SECTIONS = [
     {'id': 'geq', 'label': 'GEQ', 'kinds': ['mix', 'main', 'group', 'matrix']},
 ]
 # Processing parameters, kept in state[ch]['p'][id] (GEQ bands in state[ch]['geq'][band]).
-# The IDs come from the mixer's full sync, matched to settings by their default values. Which ID is
-# which setting, and every range and scale below, is a GUESS until checked on the desk: set
-# 'verified': True on an entry once it has been. Unverified parameters are read-only on a real mixer
+# The IDs come from the mixer's full sync, matched to settings by their default values. Entries with
+# verified=True were checked against Qu-Pad's display on a real Qu-SB (fw 1.97); the rest are GUESSES
+# until checked on the desk. Unverified parameters are read-only on a real mixer
 # unless the app is started with --allow-unverified (the demo mixer always allows them).
-# Scales (raw 0-127 -> display): bool; enum (options); lin min..max; bip (64 = 0, +-max);
+# Scales (raw 0-127 -> display): bool; enum (options, raw values in 'values' if not 0, 1, 2...); steps (see PEQ_WIDTHS); lin min..max; bip (64 = 0, +-max);
 # log min..max (exponential); ratio (log 1..max, 127 = infinity). Delay time is 14 bits over two IDs.
-def _p(pid, sec, name, scale, band=None, **kw):
-    return dict(id=pid, sec=sec, name=name, scale=scale, band=band, verified=False, **kw)
+def _p(pid, sec, name, scale, band=None, verified=False, **kw):
+    return dict(id=pid, sec=sec, name=name, scale=scale, band=band, verified=verified, **kw)
+
+# PEQ width: 25 fixed widths in octaves, widest first (raw value rising = narrower), as Qu-Pad shows them.
+# Raw = round((index + first) * 127 / grid): LM/HM use grid 24 from raw 0; LF/HF use grid 25 from one
+# step up (raw 0x05 = 1.5 oct), and their Type (bell 0, shelf 6 for LF / 7 for HF) is a separate ID.
+# Checked against Qu-Pad on a Qu-SB, fw 1.97 (2026-12-21).
+PEQ_WIDTHS = dict(
+    steps=[1.5, 1.4, 1.3, 1.2, 1.1, 1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 2 / 3, 0.6, 0.55, 0.5, 0.45, 0.4,
+           1 / 3, 0.3, 0.25, 0.2, 1 / 6, 0.13, 1 / 9],
+    labels=['1.5', '1.4', '1.3', '1.2', '1.1', '1', '0.95', '0.9', '0.85', '0.8', '3/4', '0.7', '2/3', '0.6',
+            '0.55', '0.5', '0.45', '0.4', '1/3', '0.3', '1/4', '0.2', '1/6', '0.13', '1/9'], unit='oct')
 
 PROC = [
-    _p(0x14, 'hpf', 'In', 'bool'),
-    _p(0x13, 'hpf', 'Frequency', 'log', min=20, max=2000, unit='Hz'),
+    _p(0x14, 'hpf', 'In', 'bool', verified=True),
+    _p(0x13, 'hpf', 'Frequency', 'log', min=20, max=2000, unit='Hz', verified=True),
     _p(0x6A, 'hpf', 'Polarity', 'bool'),
     _p(0x46, 'gate', 'In', 'bool'),
     _p(0x44, 'gate', 'Threshold', 'lin', min=-72, max=18, unit='dB'),
@@ -87,21 +97,21 @@ PROC = [
     _p(0x41, 'gate', 'Attack', 'log', min=0.05, max=300, unit='ms'),
     _p(0x43, 'gate', 'Hold', 'log', min=10, max=5000, unit='ms'),
     _p(0x42, 'gate', 'Release', 'log', min=10, max=1000, unit='ms'),
-    _p(0x11, 'peq', 'In', 'bool'),
-    _p(0x04, 'peq', 'Type', 'enum', band='LF', options=['Bell', 'Shelf']),
-    _p(0x01, 'peq', 'Gain', 'bip', band='LF', max=15, unit='dB'),
-    _p(0x02, 'peq', 'Freq', 'log', band='LF', min=20, max=20000, unit='Hz'),
-    _p(0x03, 'peq', 'Width', 'log', band='LF', min=1.5, max=1 / 9, unit='oct'),
-    _p(0x05, 'peq', 'Gain', 'bip', band='LM', max=15, unit='dB'),
-    _p(0x06, 'peq', 'Freq', 'log', band='LM', min=20, max=20000, unit='Hz'),
-    _p(0x07, 'peq', 'Width', 'log', band='LM', min=1.5, max=1 / 9, unit='oct'),
-    _p(0x09, 'peq', 'Gain', 'bip', band='HM', max=15, unit='dB'),
-    _p(0x0A, 'peq', 'Freq', 'log', band='HM', min=20, max=20000, unit='Hz'),
-    _p(0x0B, 'peq', 'Width', 'log', band='HM', min=1.5, max=1 / 9, unit='oct'),
-    _p(0x10, 'peq', 'Type', 'enum', band='HF', options=['Bell', 'Shelf']),
-    _p(0x0D, 'peq', 'Gain', 'bip', band='HF', max=15, unit='dB'),
-    _p(0x0E, 'peq', 'Freq', 'log', band='HF', min=20, max=20000, unit='Hz'),
-    _p(0x0F, 'peq', 'Width', 'log', band='HF', min=1.5, max=1 / 9, unit='oct'),
+    _p(0x11, 'peq', 'In', 'bool', verified=True),
+    _p(0x04, 'peq', 'Type', 'enum', band='LF', options=['Bell', 'Shelf'], values=[0, 6], verified=True),
+    _p(0x01, 'peq', 'Gain', 'bip', band='LF', max=15, unit='dB', verified=True),
+    _p(0x02, 'peq', 'Freq', 'log', band='LF', min=20, max=20000, unit='Hz', verified=True),
+    _p(0x03, 'peq', 'Width', 'steps', band='LF', grid=25, first=1, **PEQ_WIDTHS, verified=True),
+    _p(0x05, 'peq', 'Gain', 'bip', band='LM', max=15, unit='dB', verified=True),
+    _p(0x06, 'peq', 'Freq', 'log', band='LM', min=20, max=20000, unit='Hz', verified=True),
+    _p(0x07, 'peq', 'Width', 'steps', band='LM', grid=24, first=0, **PEQ_WIDTHS, verified=True),
+    _p(0x09, 'peq', 'Gain', 'bip', band='HM', max=15, unit='dB', verified=True),
+    _p(0x0A, 'peq', 'Freq', 'log', band='HM', min=20, max=20000, unit='Hz', verified=True),
+    _p(0x0B, 'peq', 'Width', 'steps', band='HM', grid=24, first=0, **PEQ_WIDTHS, verified=True),
+    _p(0x10, 'peq', 'Type', 'enum', band='HF', options=['Bell', 'Shelf'], values=[0, 7], verified=True),
+    _p(0x0D, 'peq', 'Gain', 'bip', band='HF', max=15, unit='dB', verified=True),
+    _p(0x0E, 'peq', 'Freq', 'log', band='HF', min=20, max=20000, unit='Hz', verified=True),
+    _p(0x0F, 'peq', 'Width', 'steps', band='HF', grid=25, first=1, **PEQ_WIDTHS, verified=True),
     _p(0x68, 'comp', 'In', 'bool'),
     _p(0x61, 'comp', 'Type', 'enum', options=['Manual Peak', 'Manual RMS', 'Slow Opto', 'Punchbag']),
     _p(0x66, 'comp', 'Threshold', 'lin', min=-46, max=18, unit='dB'),
@@ -328,7 +338,7 @@ class QuMixer:
         self._nrpn_out(ch, pid, va, vx)
         self._apply_param(ch, pid, va, vx)
 
-    def set_proc(self, ch, pid, va, vx=0x07):
+    def set_proc(self, ch, pid, va, vx=0x00):
         """Write a processing parameter (see PROC). The caller decides whether that is allowed."""
         if pid not in PROC_BY_ID: return
         self._nrpn_out(ch, pid, va, vx)
