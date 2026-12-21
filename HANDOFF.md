@@ -1,4 +1,4 @@
-# Qu-SB Remote – handoff notes (updated 2026-12-21, after the firmware-analysis session)
+# Qu-SB Remote – handoff notes (updated 2026-12-21, after the firmware, RTA and PEQ-UI session)
 
 Paste this into a new Claude Code session to continue the work.
 
@@ -155,6 +155,10 @@ The **DCA & Mute Grp** layer gives each group master an **ASSIGN** button that o
 
 ## Mono meter fix (2026-12-21, committed `b679b0a`)
 Mono channels (all inputs, mono mixes 1–4) were drawing their single level into **two** identical bars, so they looked stereo. `map_meters` returns `(v, v, …)` for mono blocks; the UI now renders **one** bar for mono and **two** (real L/R) only for true-stereo channels. `STEREO_METER_CHANNELS` in `qu_protocol.py` is derived from `METER_LAYOUT` (`st_in`/`st_mix` kinds = ST 1–3, stereo mixes, Main LR, groups, matrix) and each channel carries a `stereo` flag; `index.html` emits 1 or 2 `.bar` elements accordingly.
+
+## PEQ page UI tweaks (2026-12-21, `6fe58e5`, `475eb5a`)
+- **HPF controls on the PEQ page:** channels with an HPF (input/stereo/FX-ret) show a **High-pass filter** group (In toggle + Frequency knob) first in the PEQ controls row, next to the HPF dot already on the EQ graph — no tab switch needed. Output buses (no HPF) unchanged. Guarded by `procSections(c).some(x => x.id === 'hpf')` in `secPeq`.
+- **Equal-height boxes:** the PEQ row has class `eqrow` (`align-items: stretch`, inner `.prow` centred), so the PEQ enable box matches the band boxes (all 118 px in demo). Scoped to the PEQ row only.
 
 ## Input source selector added (2026-12-21)
 Each input's gain box has a small button cycling **Local → dSNAKE → USB** (NRPN 0x57 preamp source, 0x12 USB source, both VX 00; added to WRITABLE_PARAMS). The gain control already follows these. **Verified on the desk** (Input 3 preamp-source and USB-source toggles round-trip). dSNAKE pad (0x59) not surfaced (no stage box on this desk to test).
