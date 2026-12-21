@@ -185,6 +185,7 @@ def on_client_message(m):
     elif t == 'mute': mixer.set_mute(ch, bool(m.get('on')))
     elif t == 'name': mixer.set_name(ch, m.get('name', ''))
     elif t == 'scene': mixer.recall_scene(int(m.get('n', 1)))
+    elif t == 'mmc': mixer.send_mmc(str(m.get('cmd', '')))
     elif t == 'connect' and not args.demo:
         mixer.connect(str(m.get('host', '')).strip())
         connect_desk_link()

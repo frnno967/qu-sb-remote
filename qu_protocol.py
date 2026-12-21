@@ -147,6 +147,9 @@ GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '3
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
 WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18, 0x12, 0x57}
 
+# MIDI Machine Control transport codes (F0 7F 7F 06 TC F7).
+MMC_TC = {'stop': 0x01, 'play': 0x02, 'ff': 0x04, 'rew': 0x05, 'record': 0x06, 'pause': 0x09}
+
 
 # ---------- meters ----------
 def unpack_7in8(data):
@@ -402,6 +405,15 @@ class QuMixer:
         b = 0xB0 | self.n
         self._write([b, 0x00, 0x00, b, 0x20, 0x00, 0xC0 | self.n, ss])
         self._emit('scene', num)
+
+    def send_mmc(self, cmd):
+        """MIDI Machine Control transport (F0 7F 7F 06 TC F7). The Qu uses MMC for its
+        transport controls (and the QuDrive recorder); it is also what the desk emits to a DAW.
+        There is no transport status back over MIDI, so this is fire-and-forget."""
+        tc = MMC_TC.get(cmd)
+        if tc is None: return
+        self._write([0xF0, 0x7F, 0x7F, 0x06, tc, 0xF7])
+        self._emit('mmc', cmd)
 
     async def request_names(self):
         for c in CHANNELS:

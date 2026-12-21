@@ -31,6 +31,10 @@
   .field input.num { width: 56px; }
   .btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
   .btn:hover { border-color: var(--dim); }
+  .tbtn { padding: 5px 8px; min-width: 28px; font-size: 12px; line-height: 1; }
+  .tbtn.rec { color: #ff5b5b; }
+  .tbtn.flash { background: #2b6cff; border-color: #2b6cff; color: #fff; }
+  .tbtn.rec.flash { background: #d23030; border-color: #d23030; color: #fff; }
   .btn.primary { background: var(--accent); color: #001424; border-color: var(--accent); font-weight: 600; }
 
   nav { display: flex; gap: 6px; padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
@@ -205,6 +209,15 @@
       <span style="color:var(--dim)">Scene</span>
       <input id="sceneNum" class="num" type="number" min="1" max="100" value="1">
       <button class="btn" id="sceneBtn">Recall</button>
+    </div>
+    <div class="field" id="transport" title="MMC transport (MIDI Machine Control). Drives the Qu transport / USB recorder and any connected DAW. The mixer sends no transport status back over MIDI, so these are one-way controls.">
+      <span style="color:var(--dim)">Transport</span>
+      <button class="btn tbtn" data-mmc="rew" title="Rewind">⏮</button>
+      <button class="btn tbtn" data-mmc="play" title="Play">▶</button>
+      <button class="btn tbtn rec" data-mmc="record" title="Record">●</button>
+      <button class="btn tbtn" data-mmc="stop" title="Stop">■</button>
+      <button class="btn tbtn" data-mmc="pause" title="Pause">⏸</button>
+      <button class="btn tbtn" data-mmc="ff" title="Fast forward">⏭</button>
     </div>
     <button class="btn quit" id="quitBtn" title="Quit Qu-SB Remote">⏻</button>
   </header>
@@ -1174,6 +1187,14 @@ $('#sceneBtn').onclick = () => {
   const n = +$('#sceneNum').value;
   if (n >= 1 && n <= 100 && confirm(`Recall scene ${n}? This changes the whole mix.`)) send({ t: 'scene', n });
 };
+
+document.querySelectorAll('#transport .tbtn').forEach(b => {
+  b.onclick = () => {
+    send({ t: 'mmc', cmd: b.dataset.mmc });
+    b.classList.add('flash');
+    setTimeout(() => b.classList.remove('flash'), 180);
+  };
+});
 
 connectWs();
 </script>
