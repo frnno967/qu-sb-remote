@@ -958,8 +958,9 @@ function secComp(c, body) {
   body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Ratio'), k('Attack'), k('Release'), k('Gain')));
 }
 function secDelay(c, body) {
-  // time: raw 0-64 in steps of 85/64 ms (what MIDI carries; Qu-Pad can set finer times)
-  const ch = c.ch, d = pdef('delay', 'Time');
+  // time: input/stereo/fxret cap at 0-85 ms (raw 0-64); outputs reach 0-170 ms (raw 0-127), per d.wide
+  const ch = c.ch, base = pdef('delay', 'Time');
+  const d = base.wide && base.wide.kinds.includes(c.kind) ? { ...base, max: base.wide.max, top: base.wide.top } : base;
   const input = el('input', 'msin'); input.type = 'number'; input.min = 0; input.max = d.max; input.step = (d.max / d.top).toFixed(2);
   input.disabled = !canWrite(d);
   const sync = () => { if (document.activeElement !== input) input.value = pval(d, praw(ch, d)).toFixed(1); };

@@ -104,18 +104,27 @@ The PROC button on a strip opens HPF, gate, PEQ, compressor, delay and (on outpu
 - The UI against `--demo` with `tools/headless_check.py`.
 - **Not yet tested:** clicking the app's processing screens against the real desk from Ubuntu. Writing polarity and the GEQ from the app's code. Output delay.
 
-## Not mapped yet
+## The official MIDI protocol doc (got it 2026-12-21)
+A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It earlier 403'd to curl but downloads with a browser User-Agent, from the Qu-SB resources page:
+`https://www.allen-heath.com/hardware/qu/qu-classic/qu-sb/resources/` → `.../content/uploads/2023/06/Qu_MIDI_Protocol_V1.9.pdf`. (The firmware zip `QuSBUpdtV1_97_4574.zip` on the same page is readable bare-metal ARM Cortex-M with no symbols — not worth disassembling now the doc exists.) The PDF is A&H copyright, so it's **not committed** here.
+
+**It confirms** the whole processing map above (HPF, Polarity, PEQ, Gate, Comp, Delay, GEQ IDs and ranges) and the meter block layout/encoding. Keep the PDF handy as the source of truth.
+
+**Two corrections it forced:**
+- **Output delay range.** Input delay is 0–85 ms (raw 00–40), but **mix/main/group/matrix delay is 0–170 ms (raw 00–7F)**. Fixed: the delay Time param now carries a `wide` override and `secDelay` widens the range for output kinds. Input/stereo/FX-ret unchanged. Not desk-checked on an output yet.
+- **PEQ gain range (OPEN).** The doc says raw 00–7F = **−12…+12 dB** (0 dB = 0x40); the code uses **±15** (marked verified by the Mac session). The Qu desk PEQ is ±15 in hardware, so the doc may be simplified. **To resolve:** set a PEQ band's gain to max in the app and read what Qu-Pad shows (a mixer write — ask first). Until then the code keeps ±15.
+- **VX note:** the doc shows processing *value* messages using VX 07 and only the In/Out switches using VX 00. The app sends VX 00 for all and it works on the desk, so the mixer evidently ignores VX for non-indexed params.
+
+## Still not mapped
 | ID | Where it appears (values) | Known so far |
 |---|---|---|
-| 0x40, 0x5C | almost every channel (0x03; 0x43 on a few) | Writing 00 or 43 to CH3 changed nothing on Qu-Pad's Ducker screen |
-| 0x6B | every channel with a delay (all 0) | Not the delay switch. Writing 1 to CH3 changed nothing on the Ducker screen. Possibly the CH page's FX/Ducker insert knob |
-| 0x47 | FX 1–4 (one value each) | FX type? |
-| 0x48, 0x49 | FX 1–4, VX 0–23 | FX parameters? |
-| 0x56 | stereo outputs 0x64–0x6D, VX 07 (0x25 = centre); also channel 0x04 | balance? |
-| 0x5E | groups 0x68–0x6B (all 0) | some group option |
+| 0x47 | FX 1–4 (one value each) | FX type? Not in the MIDI doc |
+| 0x56 | stereo outputs 0x64–0x6D, VX 07 (0x25 = centre); also channel 0x04 | balance? Not in the MIDI doc |
 
-- **Ducker:** on CH3, no unmapped ID other than 0x40, 0x5C and 0x6B, and none of those changed the Ducker screen. So the ducker (trigger single/gang, input, attack, hold, release, threshold, depth) is probably **not in the MIDI protocol**; look for it in the Qu-Pad protocol.
-- **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (unless 47/48/49 are them), routing and patching, scenes.
+**Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
+
+- **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
+- **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (type/params beyond the delay tap), routing and patching, scenes.
 
 ## How to map a setting (screen mirroring, the method used so far)
 1. **Mirror the iPad.** The iPad is connected to the Mac by USB. Run `osascript -e 'tell application "QuickTime Player" to new movie recording'`, then the user picks **iPad** as the camera with the arrow next to the record button (QuickTime's scripting can't select it). Mirroring only shows the screen: **the user has to move Qu-Pad's controls.**

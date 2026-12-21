@@ -126,9 +126,11 @@ PROC = [
     _p(0x67, 'comp', 'Gain', 'lin', min=0, max=18, unit='dB', verified=True),
     _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft'], verified=True),
     _p(0x6D, 'delay', 'In', 'bool', verified=True),
-    # raw 0-64 (top), 64 = 85.0 ms; Qu-Pad sets finer times, which the mixer reports rounded to these steps.
-    # Checked on an input; the same scale is assumed for outputs. 0x6B is in every delay's sync, meaning unknown.
-    _p(0x6C, 'delay', 'Time', 'lin', min=0, max=85, top=64, unit='ms', verified=True),
+    # Input/stereo/FX-ret: raw 0-64 (top), 64 = 85.0 ms (checked on an input against Qu-Pad).
+    # Outputs (mix/main/group/matrix): raw 0-127 = 0-170 ms, per A&H's Qu MIDI Protocol V1.9+ doc
+    # (not yet desk-checked). The ms-per-step is the same ~1.33 ms either way. 0x6B = Insert In/Out (doc).
+    _p(0x6C, 'delay', 'Time', 'lin', min=0, max=85, top=64, unit='ms', verified=True,
+       wide=dict(kinds=['mix', 'main', 'group', 'matrix'], max=170, top=127)),
     _p(0x71, 'geq', 'In', 'bool', verified=True),
     _p(0x70, 'geq', 'Band', 'bip', max=12, unit='dB', verified=True),   # VX = band 0-27 (0 = 31 Hz)
 ]
