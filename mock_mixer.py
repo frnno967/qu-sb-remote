@@ -63,8 +63,6 @@ def _initial_state():
         elif c['kind'] != 'mutegroup':
             st[c['ch']]['p'] = {0x51: 0}
             if c['kind'] in ('fxret', 'group'): st[c['ch']]['p'][0x18] = 1
-            # FX engines live on the send channels; seed demo presets (Delay/Chorus/Plate/Hall)
-            if c['kind'] == 'fxsend': st[c['ch']]['p'][0x47] = (21, 11, 53, 48)[c['ch'] & 0x03]
         st[c['ch']]['geq'] = {}
         for sec in PROC_SECTIONS:
             if c['kind'] not in sec['kinds']: continue
@@ -198,7 +196,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     if c['kind'] != 'mutegroup': nrpn(c['ch'], 0x17, x['fader'], 0x07)
                     out([0x90 | N, c['ch'], 0x7F if x['mute'] else 0x3F, 0x80 | N, c['ch'], 0])
                     for pid, va in x['p'].items():
-                        nrpn(c['ch'], pid, va, 0x00 if pid in PROC_IDS or pid in (0x57, 0x12, 0x5D, 0x47) else 0x07)
+                        nrpn(c['ch'], pid, va, 0x00 if pid in PROC_IDS or pid in (0x57, 0x12, 0x5D) else 0x07)
                     for band, va in x['geq'].items(): nrpn(c['ch'], GEQ_ID, va, band)
                     if c['kind'] in ('input', 'stereo', 'fxret'):
                         for vx, v in x['send'].items(): nrpn(c['ch'], 0x20, v, vx)

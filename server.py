@@ -22,7 +22,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, FX_PRESETS  # noqa: E402
+from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DeskLink  # noqa: E402
 
@@ -152,7 +152,7 @@ def hello():
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'proc': {'params': PROC, 'sections': PROC_SECTIONS, 'geqBands': GEQ_BANDS,
-                     'unlocked': proc_unlocked()}, 'fxPresets': FX_PRESETS}
+                     'unlocked': proc_unlocked()}}
 
 
 def proc_unlocked():

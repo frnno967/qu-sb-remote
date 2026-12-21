@@ -60,7 +60,6 @@ CH_PARAMS = {
     0x54: 'stereo trim',    # ST1-3 trim, same range
     0x51: 'PAFL (solo)',    # 0 off / 1 on, VX 07 (the mixer reports changes, e.g. when another solo cancels it)
     0x18: 'LR assign',      # 0 off / 1 on, VX 07 — whether the source feeds Main L/R
-    0x47: 'FX preset',      # VA = index into FX_PRESETS, VX 00; lives on the FX send channels 0x00-0x03
 }
 # ---------- channel processing ----------
 # Which channel kinds have each processing section, as reported in a real Qu-SB's full sync (fw 1.97).
@@ -146,32 +145,10 @@ GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '3
 
 # dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
-WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18, 0x12, 0x57, 0x47}
+WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18, 0x12, 0x57}
 
 # MIDI Machine Control transport codes (F0 7F 7F 06 TC F7).
 MMC_TC = {'stop': 0x01, 'play': 0x02, 'ff': 0x04, 'rew': 0x05, 'record': 0x06, 'pause': 0x09}
-
-# FX preset library, in the mixer's 0x47 index order. Extracted from Qu firmware V1.97
-# (the 86-record preset table). Confirmed against the desk: FX 1-4 reported 0x47 =
-# 21/11/53/48 = Delay Vocal 2 / Chorus Deep / Plate Gold US / Hall Wide Small, and the
-# 0x48/0x49 parameter counts matched each named engine. Index = the value written to 0x47.
-FX_PRESETS = [
-    'ADT 2Trk Vox', 'ADT Choral Dly', 'ADT Classic', 'ADT EkoChorus', 'Arena 1', 'Arena 2',
-    'Chamber Large', 'Chamber Mid', 'Chamber Small', 'Chorus Bright', 'Chorus Classic', 'Chorus Deep',
-    'Delay 2tap', 'Delay Brass', 'Delay Kraftwerk', 'Delay Perc', 'Delay Sax', 'Delay Shimmer',
-    'Delay Slap', 'Delay Stereo', 'Delay Vocal', 'Delay Vocal 2', 'EMT + Echo', 'EMT 250',
-    'EMT HF Vocal', 'EMT Large', 'EMT Live', 'Empty Rack', 'Flange Classic', 'Flange Hard',
-    'Flange Jangle', 'Flange Space', 'Hall 480', 'Hall 481 Live', 'Hall 482 Live', 'Hall Barfoot',
-    'Hall Brass', 'Hall Bright', 'Hall Choral HF', 'Hall Drums', 'Hall Echo', 'Hall Large',
-    'Hall Massive', 'Hall Natural Small', 'Hall Small Vocal', 'Hall Small/Stage', 'Hall Strings',
-    'Hall Wide Large', 'Hall Wide Small', 'Overheads', 'Plate Big Echo', 'Plate Bright',
-    "Plate Gold Dly'd", 'Plate Gold US', 'Plate Keys Barfoot', 'Plate Perc', 'Plate Small Space',
-    'Plate Snare', 'Plate Vocal', 'Plate Vocal F', 'Room KickBox', 'Room Large', 'Room Live Drums',
-    'Room PianoBar', 'Room Small', 'Room Speech', 'Slap Reverse', 'Slap Verb', 'SymphonicVox',
-    'SymphonyStrngs', 'Gate Echo', 'Gate RevPan', 'Gate Short', 'Gated Big Pan', 'Gated Drum Big',
-    'Gated Drums Sml', 'Gated Kick', 'Gated Rev', 'Gated Snare', 'Gated Vocal', 'Phaser Classic',
-    'Phaser Manual', 'Phaser Spatial', 'Empty Rack', 'SDRAM Test', 'SDRAM Test v4',
-]
 
 
 # ---------- meters ----------

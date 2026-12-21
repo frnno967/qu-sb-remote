@@ -136,8 +136,6 @@
   .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); margin-top: 12px; flex-wrap: wrap; }
   .procbtn { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer; }
   .procbtn:hover { color: var(--text); border-color: var(--dim); }
-  .fxpreset { width: 100%; margin-top: 3px; padding: 2px 3px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 9.5px; cursor: pointer; }
-  .fxpreset:hover { border-color: var(--dim); }
   .route { display: flex; gap: 3px; width: 100%; }
   .rtog { flex: 1; min-width: 0; padding: 4px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9px; font-weight: 700; letter-spacing: .02em; cursor: pointer; }
   .rtog:hover { color: var(--text); border-color: var(--dim); }
@@ -309,7 +307,6 @@ const LAYERS = [
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
-let FX_PRESETS = [];
 let meterUi = {};   // ch -> [fn(l, r, pre)]
 let bus = null, layer = LAYERS[0];
 const touched = new Set();
@@ -328,7 +325,6 @@ function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app';
     if (m.proc) PROC = m.proc;
-    if (m.fxPresets) FX_PRESETS = m.fxPresets;
     if (procCh != null) renderProc();
     $('#demo').hidden = !demo;
     setHost(m.host); setRemote(m.remote);
@@ -547,18 +543,6 @@ function strip(c, viaBus, isMaster) {
     pb.title = 'Processing: ' + procSections(c).map(x => x.label).join(', ');
     pb.onclick = () => openProc(c.ch);
     el.appendChild(pb);
-  }
-
-  // FX preset selector (on FX return strips; the effect engine lives on the matching FX send channel)
-  if (c.kind === 'fxret' && FX_PRESETS.length) {
-    const sendCh = c.ch - 0x08;
-    const sel = document.createElement('select'); sel.className = 'fxpreset';
-    FX_PRESETS.forEach((nm, i) => { const o = document.createElement('option'); o.value = i; o.textContent = nm; sel.appendChild(o); });
-    const drawPreset = () => { const v = (state[sendCh].p || {})[0x47]; sel.value = (v == null ? '' : String(v)); };
-    drawPreset(); reg(`${sendCh}:p:${0x47}`, drawPreset);
-    sel.title = 'FX preset for ' + c.label + ' — changes the effect engine and all its settings';
-    sel.onchange = () => send({ t: 'param', ch: sendCh, id: 0x47, vx: 0, v: +sel.value });
-    el.appendChild(sel);
   }
 
   // DCA / mute-group master: open the channel-assignment panel
