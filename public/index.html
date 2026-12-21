@@ -643,11 +643,10 @@ const enumRaw = (d, i) => d.values ? d.values[i] : i;
 const enumIdx = (d, v) => d.values ? d.values.indexOf(v) : v;
 function pval(d, v) {
   switch (d.scale) {
-    case 'steps': return d.steps[stepIdx(d, v)];
+    case 'steps': return d.steps[stepIdx(d, v)] ?? Infinity;   // null = infinity (compressor ratio)
     case 'lin': return d.min + v * (d.max - d.min) / 127;
     case 'bip': return Math.max(-d.max, Math.min(d.max, (v - 64) * d.max / 63));
     case 'log': return d.min * Math.pow(d.max / d.min, v / 127);
-    case 'ratio': return v >= 127 ? Infinity : Math.pow(d.max, v / 126);
   }
   return v;
 }
@@ -657,16 +656,15 @@ function pinv(d, x) {
     case 'lin': return (x - d.min) * 127 / (d.max - d.min);
     case 'bip': return 64 + x * 63 / d.max;
     case 'log': return 127 * Math.log(x / d.min) / Math.log(d.max / d.min);
-    case 'steps': { let b = 0; d.steps.forEach((w, i) => { if (Math.abs(Math.log(w / x)) < Math.abs(Math.log(d.steps[b] / x))) b = i; }); return stepRaw(d, b); }
+    case 'steps': { const L = (w) => Math.log(w ?? 1e6); let b = 0; d.steps.forEach((w, i) => { if (Math.abs(L(w) - Math.log(x)) < Math.abs(L(d.steps[b]) - Math.log(x))) b = i; }); return stepRaw(d, b); }
   }
   return x;
 }
 function pfmt(d, v) {
   if (d.scale === 'bool') return v ? 'On' : 'Off';
   if (d.scale === 'enum') return d.options[enumIdx(d, v)] ?? 'Type ' + v;
-  if (d.scale === 'steps') return d.labels[stepIdx(d, v)] + ' oct';
+  if (d.scale === 'steps') return d.labels[stepIdx(d, v)] + (d.unit ? ' ' + d.unit : '');
   const x = pval(d, v);
-  if (d.scale === 'ratio') return x === Infinity ? '∞:1' : x.toFixed(x < 10 ? 1 : 0) + ':1';
   if (d.unit === 'Hz') return x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 1 : 2) + ' kHz' : x.toFixed(0) + ' Hz';
   if (d.unit === 'ms') return x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x < 1 ? (x * 1000).toFixed(0) + ' µs' : x.toFixed(x < 10 ? 1 : 0) + ' ms';
   if (d.unit === 'oct') return x.toFixed(2) + ' oct';
@@ -738,7 +736,7 @@ function pknob(ch, d, label, opts = {}) {
   w.querySelector('.pl').textContent = label || d.name;
   const val = w.querySelector('.val'), ptr = w.querySelector('.ptr'), pv = w.querySelector('.pv'), svg = w.querySelector('svg');
   if (d.scale === 'steps') opts = { get: () => stepIdx(d, praw(ch, d)), put: (i) => psend(ch, d, stepRaw(d, i)),
-    max: d.steps.length - 1, fmt: (i) => d.labels[i] + ' oct', step: 0.15, ...opts };
+    max: d.steps.length - 1, fmt: (i) => d.labels[i] + (d.unit ? ' ' + d.unit : ''), step: 0.15, ...opts };
   const get = opts.get || (() => praw(ch, d)), put = opts.put || ((v) => psend(ch, d, v));
   const max = opts.max || 127, fmt = opts.fmt || ((v) => pfmt(d, v));
   const draw = () => {

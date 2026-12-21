@@ -72,8 +72,8 @@ PROC_SECTIONS = [
 # verified=True were checked against Qu-Pad's display on a real Qu-SB (fw 1.97); the rest are GUESSES
 # until checked on the desk. Unverified parameters are read-only on a real mixer
 # unless the app is started with --allow-unverified (the demo mixer always allows them).
-# Scales (raw 0-127 -> display): bool; enum (options, raw values in 'values' if not 0, 1, 2...); steps (see PEQ_WIDTHS); lin min..max; bip (64 = 0, +-max);
-# log min..max (exponential); ratio (log 1..max, 127 = infinity). Delay time is 14 bits over two IDs.
+# Scales (raw 0-127 -> display): bool; enum (options, raw values in 'values' if not 0, 1, 2...);
+# steps (fixed values, see PEQ_WIDTHS); lin min..max; bip (64 = 0, +-max); log min..max (exponential). Delay time is 14 bits over two IDs.
 def _p(pid, sec, name, scale, band=None, verified=False, **kw):
     return dict(id=pid, sec=sec, name=name, scale=scale, band=band, verified=verified, **kw)
 
@@ -86,17 +86,21 @@ PEQ_WIDTHS = dict(
            1 / 3, 0.3, 0.25, 0.2, 1 / 6, 0.13, 1 / 9],
     labels=['1.5', '1.4', '1.3', '1.2', '1.1', '1', '0.95', '0.9', '0.85', '0.8', '3/4', '0.7', '2/3', '0.6',
             '0.55', '0.5', '0.45', '0.4', '1/3', '0.3', '1/4', '0.2', '1/6', '0.13', '1/9'], unit='oct')
+# Compressor ratio: 17 fixed steps, raw = round(index * 127 / 16); None = infinity. Checked against Qu-Pad.
+COMP_RATIOS = dict(steps=[1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.2, 4, 5, 6, 10, None],
+                   labels=['1:1', '1.05:1', '1.1:1', '1.2:1', '1.3:1', '1.4:1', '1.6:1', '1.8:1', '2:1', '2.2:1',
+                           '2.6:1', '3.2:1', '4:1', '5:1', '6:1', '10:1', '∞:1'], unit='')
 
 PROC = [
     _p(0x14, 'hpf', 'In', 'bool', verified=True),
     _p(0x13, 'hpf', 'Frequency', 'log', min=20, max=2000, unit='Hz', verified=True),
     _p(0x6A, 'hpf', 'Polarity', 'bool'),
-    _p(0x46, 'gate', 'In', 'bool'),
-    _p(0x44, 'gate', 'Threshold', 'lin', min=-72, max=18, unit='dB'),
-    _p(0x45, 'gate', 'Depth', 'lin', min=0, max=60, unit='dB', sign=False),
-    _p(0x41, 'gate', 'Attack', 'log', min=0.05, max=300, unit='ms'),
-    _p(0x43, 'gate', 'Hold', 'log', min=10, max=5000, unit='ms'),
-    _p(0x42, 'gate', 'Release', 'log', min=10, max=1000, unit='ms'),
+    _p(0x46, 'gate', 'In', 'bool', verified=True),
+    _p(0x44, 'gate', 'Threshold', 'lin', min=-72, max=18, unit='dB', verified=True),
+    _p(0x45, 'gate', 'Depth', 'lin', min=0, max=60, unit='dB', sign=False, verified=True),
+    _p(0x41, 'gate', 'Attack', 'log', min=0.05, max=300, unit='ms', verified=True),
+    _p(0x43, 'gate', 'Hold', 'log', min=10, max=5000, unit='ms', verified=True),
+    _p(0x42, 'gate', 'Release', 'log', min=10, max=1000, unit='ms', verified=True),
     _p(0x11, 'peq', 'In', 'bool', verified=True),
     _p(0x04, 'peq', 'Type', 'enum', band='LF', options=['Bell', 'Shelf'], values=[0, 6], verified=True),
     _p(0x01, 'peq', 'Gain', 'bip', band='LF', max=15, unit='dB', verified=True),
@@ -112,14 +116,14 @@ PROC = [
     _p(0x0D, 'peq', 'Gain', 'bip', band='HF', max=15, unit='dB', verified=True),
     _p(0x0E, 'peq', 'Freq', 'log', band='HF', min=20, max=20000, unit='Hz', verified=True),
     _p(0x0F, 'peq', 'Width', 'steps', band='HF', grid=25, first=1, **PEQ_WIDTHS, verified=True),
-    _p(0x68, 'comp', 'In', 'bool'),
-    _p(0x61, 'comp', 'Type', 'enum', options=['Manual Peak', 'Manual RMS', 'Slow Opto', 'Punchbag']),
-    _p(0x66, 'comp', 'Threshold', 'lin', min=-46, max=18, unit='dB'),
-    _p(0x65, 'comp', 'Ratio', 'ratio', max=20),
-    _p(0x62, 'comp', 'Attack', 'log', min=0.3, max=300, unit='ms'),
-    _p(0x63, 'comp', 'Release', 'log', min=100, max=2000, unit='ms'),
-    _p(0x67, 'comp', 'Gain', 'lin', min=0, max=18, unit='dB'),
-    _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft']),
+    _p(0x68, 'comp', 'In', 'bool', verified=True),
+    _p(0x61, 'comp', 'Type', 'enum', options=['Manual Peak', 'Manual RMS', 'Auto Slow Opto', 'Auto Punchbag'], verified=True),
+    _p(0x66, 'comp', 'Threshold', 'lin', min=-46, max=18, unit='dB', verified=True),
+    _p(0x65, 'comp', 'Ratio', 'steps', grid=16, first=0, **COMP_RATIOS, verified=True),
+    _p(0x62, 'comp', 'Attack', 'log', min=0.3, max=300, unit='ms', verified=True),
+    _p(0x63, 'comp', 'Release', 'log', min=100, max=2000, unit='ms', verified=True),
+    _p(0x67, 'comp', 'Gain', 'lin', min=0, max=18, unit='dB', verified=True),
+    _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft'], verified=True),
     _p(0x6B, 'delay', 'In', 'bool'),
     _p(0x6C, 'delay', 'Time (high)', 'delay_hi'),
     _p(0x6D, 'delay', 'Time (low)', 'delay_lo'),

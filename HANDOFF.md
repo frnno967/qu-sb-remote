@@ -124,7 +124,10 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 - **Bug fixed:** processing parameters travel with **VX 00**, not 07. Every processing ID in the sync uses 00 (fader 0x17/0x18 and 0x56 use 07). `set_proc`, `server.py` and the UI now send 00; the simulated mixer reports processing with 00.
 - **First real write test passed:** the 14 original CH3 values were written with `QuMixer.set_proc`; Qu-Pad updated live and a fresh snapshot matched the "before" snapshot exactly. The UI's PEQ controls haven't been clicked against the real desk yet.
 - `tools/headless_check.py`: stdlib Chrome DevTools driver to check the UI against `--demo` (run JS, read values and exceptions, screenshot).
-- **Next with the same method:** HPF polarity (0x6A), gate, compressor, delay and GEQ (on a mix), then the unknown IDs (47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
+- **Gate, verified:** In 0x46; Threshold 0x44 lin −72..+18 dB; Depth 0x45 lin 0..60 dB; Attack 0x41 log 50 µs..300 ms; Hold 0x43 log 10 ms..5 s; Release 0x42 log 10 ms..1 s. The earlier guesses were all right. Qu-Pad's gate screen has no other settings that travel over MIDI.
+- **Compressor, verified:** In 0x68; Type 0x61 (0 Manual Peak, 1 Manual RMS, 2 Auto Slow Opto, 3 Auto Punchbag); Soft Knee 0x64; Threshold 0x66 lin −46..+18 dB; Attack 0x62 log 0.3..300 ms; Release 0x63 log 100 ms..2 s; Gain 0x67 lin 0..18 dB. Ratio 0x65 is 17 fixed steps, raw = round(i·127/16): 1, 1.05, 1.1, 1.2, 1.3, 1.4, 1.6, 1.8, 2, 2.2, 2.6, 3.2, 4, 5, 6, 10, ∞ (`COMP_RATIOS`).
+- After each section, CH3 was written back over MIDI and a fresh snapshot matched the one before (user approved each write).
+- **Next with the same method:** delay, HPF polarity (0x6A) and GEQ (on a mix), then the unknown IDs (47/48/49, 56, 5E). Use pauses of at least 0.5 s per step.
 
 ## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
 **Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.
