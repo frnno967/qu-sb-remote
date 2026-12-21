@@ -34,7 +34,7 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 The app opens in your browser and searches the network for mixers. Click yours. The app remembers it and reconnects next time.
 To switch mixers later, press **Mixer: …** in the top bar. You can also type an IP address there.
 
-**Phones and tablets:** open the "Phones/tablets" address printed at startup (for example `http://192.168.1.20:8080`).
+**Phones and tablets:** open the address on the **Remote:** button at the top of the app (click it to copy), which is also printed at startup as "Phones/tablets" (for example `http://192.168.1.20:8080`).
 Add it to the home screen to get a full-screen app. On Ubuntu, if phones can't connect and the firewall is on (`sudo ufw status`), run `sudo ufw allow 8080/tcp`.
 
 **Updating:** delete the old folder and unzip the new version in its place. Your remembered mixer is kept, because settings are stored outside the app folder

@@ -5,9 +5,11 @@ print its value and any page exceptions, and save a screenshot after each as OUT
     python3 server.py --demo --still --no-open --stay --port 8765 &
     python3 headless_check.py http://127.0.0.1:8765/ /tmp/t "openProc(0x2C); procTab='peq'; renderProc(); 1"
 """
-import base64, json, os, socket, struct, subprocess, sys, time, urllib.request
+import base64, json, os, shutil, socket, struct, subprocess, sys, time, urllib.request
 url, out, scripts = sys.argv[1], sys.argv[2], sys.argv[3:]
-chrome = subprocess.Popen(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '--headless=new', '--remote-debugging-port=9333',
+CHROME = os.environ.get('CHROME') or next((c for c in ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    if os.path.exists(c)), None) or next(filter(None, map(shutil.which, ['google-chrome', 'chromium', 'chromium-browser'])), None)
+chrome = subprocess.Popen([CHROME, '--headless=new', '--remote-debugging-port=9333',
     '--user-data-dir=' + out + '_prof', '--window-size=1400,1000', '--hide-scrollbars', url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(50):

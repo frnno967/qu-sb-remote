@@ -150,7 +150,7 @@ def broadcast(obj):
 def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
-            'ds': mixer.ds, **links_msg(),
+            'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'proc': {'params': PROC, 'sections': PROC_SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}}
 
@@ -353,6 +353,12 @@ async def _handle_http(reader, writer):
         writer.write(b'HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot found')
     await writer.drain()
     writer.close()
+
+
+def remote_urls():
+    """Addresses other devices on the network can open; none when bound to loopback only."""
+    if BIND.startswith('127.') or BIND == 'localhost': return []
+    return [f'{a}:{HTTP_PORT}' for a in lan_addresses()]
 
 
 def lan_addresses():

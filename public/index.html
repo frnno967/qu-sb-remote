@@ -184,6 +184,7 @@
     <span id="demo" class="demo-badge" hidden>DEMO</span>
     <div id="status" class="pill"><i></i><span>Not connected</span></div>
     <div class="grow"></div>
+    <button class="btn" id="remoteBtn" title="Open this address on phones and tablets on the same network to control the mixer too. Click to copy." hidden></button>
     <button class="btn" id="mixerBtn" title="Find or change mixer">Find mixer…</button>
     <div class="field">
       <span style="color:var(--dim)">Scene</span>
@@ -287,7 +288,7 @@ function onMsg(m) {
     if (m.proc) PROC = m.proc;
     if (procCh != null) renderProc();
     $('#demo').hidden = !demo;
-    setHost(m.host);
+    setHost(m.host); setRemote(m.remote);
     if (!bus) { buildNav(); bus = BUSES[0]; }
     setInfo(m.info); selectBus(bus.id);
     if (m.scan) renderScan(m.scan);
@@ -1010,6 +1011,17 @@ function setHost(h) {
   currentHost = h || '';
   $('#mixerBtn').textContent = demo ? 'Mixer: demo' : currentHost ? 'Mixer: ' + currentHost : 'Find mixer…';
 }
+function setRemote(list) {
+  const b = $('#remoteBtn'), addr = (list || [])[0];
+  b.hidden = !addr; if (!addr) return;
+  b.textContent = b.dataset.label = 'Remote: ' + addr; b.dataset.url = 'http://' + addr;
+}
+$('#remoteBtn').onclick = async () => {
+  const b = $('#remoteBtn');
+  try { await navigator.clipboard.writeText(b.dataset.url); b.textContent = 'Copied'; }
+  catch { b.textContent = b.dataset.url; }
+  setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
+};
 function openPicker(scanNow) {
   $('#picker').hidden = false;
   if (scanNow || (!lastScan.running && !lastScan.mixers.length)) send({ t: 'scan' });
