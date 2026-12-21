@@ -117,6 +117,7 @@ Everything is saved to `qu_probe_log.txt`.
 - `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links on a simulated Qu-Pad port
 - `qu_link.py` – desk stereo links over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
 - `qu_probe.py` – read-only mixer test
+- `tools/param_capture.py`, `tools/snapshot_capture.py` – read-only capture tools for mapping mixer settings (log every change, or compare full-state snapshots)
 - `linux_launcher.py` – creates, repairs or removes the Linux app-menu launcher
 - `icon.svg` – app icon
 - Launchers: `start.sh`, `install-linux-menu-entry.sh`, `Start Qu Remote (Windows).bat`, `Start Qu Remote (Mac).command`

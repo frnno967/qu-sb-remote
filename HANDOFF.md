@@ -110,3 +110,33 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 - **Next:** verify on the desk with `param_capture.py` (step list: change one setting at a time in Qu-Pad on Input 3, min/max/middle, ~3 s pauses, noting displayed values), correct `PROC`, set `verified: True`; then a write test per section with the user's OK.
 
 **For that session:** have Qu-Pad handy, and a channel whose settings can be changed for the write tests. Remember the mixer allows only one MIDI client: close the app before running captures.
+
+## Next: Claude on the Mac drives Qu-Pad on the real iPad (planned 2026-12-21)
+**Goal:** Claude Code on the Mac taps and drags controls in Qu-Pad on the USB-connected iPad, reads what Qu-Pad displays, and records the mixer's traffic at the same time. That maps settings without the user doing each step by hand.
+
+**How the Mac controls the iPad**
+- Use Appium with WebDriverAgent (an Apple XCUITest runner), installed on the Mac with Xcode, over the iPad's USB cable.
+- WebDriverAgent must be signed with the user's Apple ID (a free account works, but the signature expires every 7 days). This needs Developer Mode on the iPad, and the user does the signing steps.
+- From Python on the Mac, Claude launches Qu-Pad by its app ID, taps, drags and takes screenshots.
+- Qu-Pad's on-screen labels may also be readable through the iPad's accessibility system. If not, Claude reads values from the screenshots.
+- Fallback if signing is blocked: mirror the iPad's screen with QuickTime and control it by hand or by computer use. That is slower and less precise.
+
+**Capturing at the same time**
+- MIDI side: `tools/param_capture.py` (read-only live logger of every NRPN/mute/SysEx change, with timestamps; stops when its stop file appears) and `tools/snapshot_capture.py` (read-only full-state snapshots and diffs). Only one MIDI client is allowed, so the Ubuntu app must be closed.
+- Qu-Pad side: capture with `rvictl` and `tcpdump` on `rvi0`, as for the desk link. This finds settings that only travel over the Qu-Pad protocol (port 51326).
+- Each scripted step is logged with a timestamp, so changes line up with what Qu-Pad shows.
+
+**What to map, in order**
+1. The guessed `PROC` table: HPF, gate, PEQ, compressor, delay and GEQ. For each setting: minimum, maximum and several values in between, reading the displayed value each time to fit the dB, Hz, ms or ratio scale.
+2. The settings the app hasn't identified yet: IDs 47/48/49 on the FX sends, 56 on stereo outputs, and 5E on groups.
+3. Features that may only exist in Qu-Pad's protocol: FX settings, routing and patching, scenes and other system settings.
+
+**Safety**
+- Driving Qu-Pad changes the real mixer, so the user approves each session first, and only a channel or bus they set aside is used.
+- Snapshot the full mixer state before and after each session, and put everything back afterwards. Check the restore by comparing the snapshots.
+- No scene recalls, network changes or firmware actions unless the user asks for them.
+
+**Output**
+- Corrections to the `PROC` table in `qu_protocol.py`, with `verified: True` on each confirmed entry.
+- Notes on any Qu-Pad-protocol findings in this file. Raw captures stay outside the repo (`.gitignore` covers `*.pcap`; keep logs in a folder like `~/qu-sb-captures`).
+
