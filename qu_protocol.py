@@ -198,6 +198,12 @@ METER_LAYOUT = [
     ('st_mix', [0x6C, 0x6D], 20),               # matrix                   (600-639)
 ]
 
+# Which channels meter as true stereo (two distinct L/R bars); the rest are mono (one bar).
+STEREO_METER_CHANNELS = {c for kind, chans, _ in METER_LAYOUT if kind in ('st_in', 'st_mix')
+                         for c in chans if c is not None}
+for _c in CHANNELS:
+    _c['stereo'] = _c['ch'] in STEREO_METER_CHANNELS
+
 
 def map_meters(values):
     """dB value list -> {ch: (left, right, preamp)}. Stereo: L block (10) then R block (10)."""

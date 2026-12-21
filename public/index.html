@@ -647,7 +647,8 @@ function strip(c, viaBus, isMaster) {
 
   // fader + meter
   const f = document.createElement('div'); f.className = 'fader';
-  f.innerHTML = '<div class="ticks">' + TICKS.map(([v, t]) => `<b class="${v === ZERO_DB ? 'zero' : ''}" style="bottom:${v / 127 * 100}%">${t}</b>`).join('') + '</div><div class="slot"><div class="fill"></div></div><div class="meter"><div class="bar"><i></i><u></u></div><div class="bar"><i></i><u></u></div></div><div class="cap"></div>';
+  const barHtml = '<div class="bar"><i></i><u></u></div>';
+  f.innerHTML = '<div class="ticks">' + TICKS.map(([v, t]) => `<b class="${v === ZERO_DB ? 'zero' : ''}" style="bottom:${v / 127 * 100}%">${t}</b>`).join('') + '</div><div class="slot"><div class="fill"></div></div><div class="meter">' + (c.stereo ? barHtml + barHtml : barHtml) + '</div><div class="cap"></div>';
   const cap = f.querySelector('.cap'), fill = f.querySelector('.fill');
   const db = document.createElement('div'); db.className = 'db';
   const draw = () => {
@@ -660,7 +661,7 @@ function strip(c, viaBus, isMaster) {
   const bars = [...f.querySelectorAll('.bar')].map(b => ({ cover: b.querySelector('i'), peak: b.querySelector('u'), shown: -90, pk: -90, pkT: 0 }));
   (meterUi[c.ch] = meterUi[c.ch] || []).push((l, r) => {
     const now = performance.now();
-    [l, r].forEach((v, i) => {
+    (bars.length > 1 ? [l, r] : [Math.max(l, r)]).forEach((v, i) => {
       const b = bars[i];
       b.shown = Math.max(v, b.shown - 2.5);                       // fast attack, gentle fall
       if (v >= b.pk || now - b.pkT > 1500) { b.pk = v; b.pkT = now; }
