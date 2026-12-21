@@ -22,7 +22,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qu_protocol import QuMixer, CHANNELS, BUSES  # noqa: E402
+from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, DELAY_SAMPLE_RATE  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DeskLink  # noqa: E402
 
@@ -36,6 +36,8 @@ ap.add_argument('--port', type=int)
 ap.add_argument('--bind')
 ap.add_argument('--demo', action='store_true')
 ap.add_argument('--still', action='store_true', help='demo: no simulated desk movement')
+ap.add_argument('--allow-unverified', action='store_true',
+                help='let the processing screens change settings whose protocol mapping is not verified yet')
 ap.add_argument('--no-open', action='store_true')
 ap.add_argument('--stay', action='store_true', help='keep running after the browser on this computer is closed')
 ap.add_argument('--exit-delay', type=float, default=8, help='seconds to wait after the last local browser closes (default 8)')
@@ -148,7 +150,14 @@ def broadcast(obj):
 def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
-            'ds': mixer.ds, **links_msg()}
+            'ds': mixer.ds, **links_msg(),
+            'proc': {'params': PROC, 'sections': PROC_SECTIONS, 'geqBands': GEQ_BANDS,
+                     'sampleRate': DELAY_SAMPLE_RATE, 'unlocked': proc_unlocked()}}
+
+
+def proc_unlocked():
+    """Unverified processing parameters may be written: always on the demo mixer, otherwise only on request."""
+    return bool(args.demo or args.allow_unverified)
 
 
 def links_msg():
@@ -182,6 +191,10 @@ def on_client_message(m):
         desk.disconnect()
     elif t == 'param':
         mixer.set_param(ch, int(m.get('id', 0)), v, int(m.get('vx', 7)))
+    elif t == 'proc':
+        d = PROC_BY_ID.get(int(m.get('id', -1)))
+        if d and (d['verified'] or proc_unlocked()):
+            mixer.set_proc(ch, d['id'], v, int(m.get('vx', 7)))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app

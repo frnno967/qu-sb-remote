@@ -8,6 +8,7 @@ Run it on a computer. Use it in a browser on that computer, or on any phone or t
 - **Preamp gain** for each input, with a signal light for setting levels. Works with local inputs and dSNAKE stage-box inputs (shown as "DS n"). Channels fed from USB and the ST inputs get a trim control instead.
 - **Phantom power (48V)** for each input, switched with one tap
 - **Level meters** next to every fader, with peak hold
+- **Processing screens** (the **PROC** button on a strip): HPF and polarity, gate, 4-band PEQ with a response curve, compressor with a transfer curve, delay, and the 28-band graphic EQ on outputs. *Read-only on a real mixer for now: see below.*
 - **Stereo linking** of input pairs (1+2, 3+4, …), shown and set on the desk itself
 - **Sends on faders:** pick *Mix 1* (etc.) in the **Faders** row, and the faders set each channel's send to that mix. This works well for musicians' monitor mixes on a phone.
 - **Finds your mixer automatically.** Pick it from a list.
@@ -61,6 +62,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 | `--no-open` | Don't open a browser automatically |
 | `--install-menu` / `--uninstall-menu` | Linux: add, repair or remove the app menu entry |
 | `--demo` | Use the simulated mixer |
+| `--allow-unverified` | Let the processing screens change settings whose protocol mapping hasn't been checked on a real desk yet |
 
 ## Using it
 - **Drag** a fader. **Tap the track** to jump. **Double-tap** to set it to 0 dB. **Scroll wheel** moves 1 step, and **Shift-drag** gives fine control.
@@ -74,6 +76,12 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Link** (the chain button between two strips): linked pairs turn purple. The button shows and sets the **desk's own stereo link**, the same one as on the desk or in Qu-Pad, and it updates when someone changes it there.
   This uses a second connection on Qu-Pad's port (51326), because the MIDI protocol has no link command. It sits alongside Qu-Pad and doesn't use up the single MIDI connection.
   If that connection can't be made (for example with firmware that behaves differently), the button falls back to an **app-only link**: moving the fader, a send, the gain or 48V on one strip moves the other by the same amount, and mute follows too. That only affects changes made from this app, and those links are remembered.
+
+## Processing screens: not verified yet
+Press **PROC** on a strip to open its processing: HPF, gate, PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in.
+The mixer reports all of these settings over MIDI, but A&H doesn't document which number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) is matched from default values and **not yet checked on a real desk**.
+So on a real mixer the screens **show** the desk's settings but don't change them. Start the app with `--allow-unverified` to try changing them anyway; a change could land on the wrong setting. In `--demo` everything works.
+Once a parameter has been checked, set `'verified': True` on its entry and it becomes editable.
 
 ## Meters
 The meter layout has been checked against a real Qu-SB (firmware 1.97). A&H's document describes it only roughly: values are 16-bit little-endian, and a stereo channel sends a full block for L followed by one for R.
@@ -103,7 +111,7 @@ Everything is saved to `qu_probe_log.txt`.
 
 ## Files
 - `server.py` – the app: web server, WebSocket bridge, settings and Linux menu entry
-- `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands
+- `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands, and the processing parameter table (`PROC`)
 - `discovery.py` – network search for mixers
 - `public/index.html` – the whole UI (one file)
 - `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links on a simulated Qu-Pad port

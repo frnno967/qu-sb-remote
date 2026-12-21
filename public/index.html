@@ -126,6 +126,51 @@
   .mixer-item .tag { margin-left: auto; font-size: 11px; color: var(--ok); white-space: nowrap; }
   .nofind { color: var(--dim); padding: 8px 4px; line-height: 1.5; }
   .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); margin-top: 12px; flex-wrap: wrap; }
+  .procbtn { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer; }
+  .procbtn:hover { color: var(--text); border-color: var(--dim); }
+
+  #proc { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  .pdlg { width: min(1000px, 100%); height: min(720px, 100%); }
+  .phead { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; }
+  .phead h2 { margin: 0; font-size: 16px; }
+  .phead .pk-sub { color: var(--dim); }
+  .ptabs { display: flex; gap: 6px; padding: 0 14px 10px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .ptabs .tab.off { color: var(--dim); }
+  .ptabs .tab .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #3a3f44; margin-left: 6px; vertical-align: 1px; }
+  .ptabs .tab .dot.on { background: var(--ok); }
+  .pnote { margin: 10px 14px 0; padding: 8px 10px; border-radius: 6px; font-size: 12px; line-height: 1.4; background: color-mix(in srgb, var(--warn) 14%, var(--panel2)); border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); }
+  .pbody { flex: 1; overflow: auto; padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 14px; }
+  .prow { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; }
+  .pgroup { background: var(--panel2); border-radius: 8px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .pgroup h3 { margin: 0; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .08em; align-self: flex-start; }
+  .pgroup .prow { justify-content: center; }
+  .pk { display: flex; flex-direction: column; align-items: center; width: 70px; gap: 2px; }
+  .pk .knob { width: 46px; height: 46px; }
+  .pk .pl { font-size: 10px; color: var(--dim); }
+  .pk .pv { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ro .knob, .ro.knob { cursor: not-allowed; }
+  .ptg { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); font-weight: 700; font-size: 11px; cursor: pointer; }
+  .ptg.on { background: var(--ok); border-color: var(--ok); color: #002611; }
+  .ptg:disabled, .seg button:disabled { cursor: not-allowed; opacity: .75; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-right: 1px solid var(--line); background: var(--bg); color: var(--dim); padding: 5px 9px; font-size: 11px; cursor: pointer; }
+  .seg button:last-child { border-right: 0; }
+  .seg button.on { background: var(--accent); color: #001424; font-weight: 600; }
+  .pgraph { width: 100%; height: 190px; background: #0d0f11; border-radius: 8px; display: block; }
+  .pgraph.small { width: 220px; height: 190px; flex: none; }
+  .pgraph .grid { stroke: #22262a; stroke-width: 1; }
+  .pgraph .zero { stroke: #3a3f44; }
+  .pgraph text { fill: #6b737a; font-size: 9px; }
+  .pgraph .curve { fill: none; stroke: var(--accent); stroke-width: 2; }
+  .pgraph .curve.off { stroke: #5b636a; stroke-dasharray: 4 3; }
+  .pgraph .area { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
+  .pgraph .dotb { stroke: #0d0f11; stroke-width: 1.5; }
+  .geq { display: flex; gap: 3px; align-items: flex-end; overflow-x: auto; padding-bottom: 4px; }
+  .geq .gb { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 26px; flex: none; }
+  .geq input { writing-mode: vertical-lr; direction: rtl; height: 170px; width: 20px; margin: 0; accent-color: var(--accent); }
+  .geq .gl { font-size: 9px; color: var(--dim); }
+  .geq .gvv { font-size: 9px; font-variant-numeric: tabular-nums; height: 11px; }
+  .msin { width: 80px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
   @media (max-width: 700px) { :root { --strip-w: 64px; } .fader .cap { width: 38px; } header { gap: 6px; } .field input { width: 110px; } }
 </style>
 </head>
@@ -172,6 +217,21 @@
   </div>
 </div>
 
+<div id="proc" hidden>
+  <div class="dlg pdlg">
+    <div class="phead">
+      <button class="btn" id="procPrev" title="Previous channel">◀</button>
+      <button class="btn" id="procNext" title="Next channel">▶</button>
+      <h2 id="procTitle"></h2><span id="procSub" class="pk-sub"></span>
+      <div class="grow"></div>
+      <button class="x" id="procClose" title="Close">✕</button>
+    </div>
+    <div class="ptabs" id="procTabs"></div>
+    <div class="pnote" id="procNote" hidden></div>
+    <div class="pbody" id="procBody"></div>
+  </div>
+</div>
+
 <script>
 'use strict';
 // ---------- level law (Qu NRPN fader / send table, 0..127 → dB) ----------
@@ -203,6 +263,7 @@ const LAYERS = [
 // ---------- state ----------
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
+let PROC = { params: [], sections: [], geqBands: [], sampleRate: 48000, unlocked: false };
 let meterUi = {};   // ch -> [fn(l, r, pre)]
 let bus = null, layer = LAYERS[0];
 const touched = new Set();
@@ -220,6 +281,8 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app';
+    if (m.proc) PROC = m.proc;
+    if (procCh != null) renderProc();
     $('#demo').hidden = !demo;
     setHost(m.host);
     if (!bus) { buildNav(); bus = BUSES[0]; }
@@ -234,6 +297,7 @@ function onMsg(m) {
     if (m.sub === undefined || m.sub === null) c[m.key] = m.val; else c[m.key][m.sub] = m.val;
     const key = m.ch + ':' + m.key + (m.sub != null ? ':' + m.sub : '');
     if (!touched.has(key) && ui[key]) ui[key].forEach(fn => fn());
+    if (!touched.has(key) && pui[key]) pui[key].forEach(fn => fn());
     // a channel's preamp source changed (local / dSNAKE / USB): rebuild so its gain control fits
     if (m.key === 'p' && [0x57, 0x12, 0x5D].includes(+m.sub)) scheduleRender();
   } else if (m.t === 'ds') {
@@ -429,6 +493,14 @@ function strip(c, viaBus, isMaster) {
   };
   el.append(name, sub);
 
+  // processing screen (HPF, gate, PEQ, compressor, delay, GEQ)
+  if (procSections(c).length) {
+    const pb = document.createElement('button'); pb.className = 'procbtn'; pb.textContent = 'PROC';
+    pb.title = 'Processing: ' + procSections(c).map(x => x.label).join(', ');
+    pb.onclick = () => openProc(c.ch);
+    el.appendChild(pb);
+  }
+
   // link toggle, on the left channel of each input pair
   if (isInput && (c.ch - 0x20) % 2 === 0 && !isMaster) {
     const lk = document.createElement('button'); lk.className = 'lnk' + (links.has(c.ch) ? ' on' : '');
@@ -543,6 +615,308 @@ function strip(c, viaBus, isMaster) {
 
   el.append(f, db);
   return el;
+}
+
+// ---------- processing screens ----------
+// The parameter table (IDs, ranges, scales) comes from qu_protocol.PROC. Most of it is not verified on a
+// real mixer yet: unverified parameters can only be changed when the server says so (demo, or
+// --allow-unverified).
+const pui = {};                       // key -> [redraw fn] for the open processing screen
+let procCh = null, procTab = null;
+const GEQ_ID = 0x70;
+const pdef = (sec, name, band) => PROC.params.find(d => d.sec === sec && d.name === name && (band == null || d.band === band));
+const procSections = (c) => PROC.sections.filter(x => x.kinds.includes(c.kind));
+const canWrite = (d) => !!d && (PROC.unlocked || d.verified);
+const praw = (ch, d, vx) => d.id === GEQ_ID ? (state[ch].geq || {})[vx] ?? 64 : (state[ch].p || {})[d.id] ?? 0;
+const pk = (ch, d, vx) => d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}`;
+function sectionOn(ch, sec) { const d = pdef(sec, 'In'); return !!d && praw(ch, d) === 1; }
+function preg(key, fn) { (pui[key] = pui[key] || []).push(fn); }
+
+function pval(d, v) {
+  switch (d.scale) {
+    case 'lin': return d.min + v * (d.max - d.min) / 127;
+    case 'bip': return Math.max(-d.max, Math.min(d.max, (v - 64) * d.max / 63));
+    case 'log': return d.min * Math.pow(d.max / d.min, v / 127);
+    case 'ratio': return v >= 127 ? Infinity : Math.pow(d.max, v / 126);
+  }
+  return v;
+}
+function pfmt(d, v) {
+  if (d.scale === 'bool') return v ? 'On' : 'Off';
+  if (d.scale === 'enum') return d.options[v] ?? 'Type ' + v;
+  const x = pval(d, v);
+  if (d.scale === 'ratio') return x === Infinity ? '∞:1' : x.toFixed(x < 10 ? 1 : 0) + ':1';
+  if (d.unit === 'Hz') return x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 1 : 2) + ' kHz' : x.toFixed(0) + ' Hz';
+  if (d.unit === 'ms') return x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x < 1 ? (x * 1000).toFixed(0) + ' µs' : x.toFixed(x < 10 ? 1 : 0) + ' ms';
+  if (d.unit === 'oct') return x.toFixed(2) + ' oct';
+  if (d.unit === 'dB') return (x > 0 && d.sign !== false ? '+' : '') + x.toFixed(1) + ' dB';
+  return String(v);
+}
+
+// write one processing value (and to the app-linked partner, as for the other controls)
+function psend(ch, d, v, vx) {
+  if (!canWrite(d)) return;
+  v = Math.max(0, Math.min(127, Math.round(v)));
+  for (const c of [ch, copyTo(ch)]) {
+    if (c == null) continue;
+    if (d.id === GEQ_ID) (state[c].geq = state[c].geq || {})[vx] = v; else state[c].p[d.id] = v;
+    const key = pk(c, d, vx);
+    (pui[key] || []).forEach(fn => fn()); refresh(key);
+    throttled(key, () => send({ t: 'proc', ch: c, id: d.id, vx: d.id === GEQ_ID ? vx : 7, v }));
+  }
+}
+
+function openProc(ch) { procCh = ch; $('#proc').hidden = false; renderProc(); }
+function closeProc() { procCh = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
+function stepProc(dir) {
+  const list = CH.filter(c => procSections(c).length);
+  const i = list.findIndex(c => c.ch === procCh);
+  openProc(list[(i + dir + list.length) % list.length].ch);
+}
+$('#procClose').onclick = closeProc;
+$('#procPrev').onclick = () => stepProc(-1);
+$('#procNext').onclick = () => stepProc(1);
+$('#proc').onclick = (e) => { if (e.target.id === 'proc') closeProc(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && procCh != null) closeProc(); });
+
+function renderProc() {
+  for (const k in pui) delete pui[k];
+  const c = CH.find(x => x.ch === procCh); if (!c) return closeProc();
+  const secs = procSections(c);
+  if (!secs.some(x => x.id === procTab)) procTab = secs[0].id;
+  const s = state[c.ch];
+  $('#procTitle').textContent = s.name || c.label;
+  $('#procSub').textContent = s.name ? c.label : '';
+  const note = $('#procNote');
+  const ro = PROC.params.filter(d => d.sec === procTab && !canWrite(d)).length;
+  note.hidden = demo || (!ro && PROC.params.every(d => d.verified));
+  note.textContent = ro ? 'Read only: the mixer reports these settings, but how to change them hasn\'t been checked on a real desk yet. To try anyway, start the app with --allow-unverified.'
+    : 'These controls use a protocol mapping that hasn\'t been checked on a real desk yet. A change could land on the wrong setting.';
+  const tabs = $('#procTabs'); tabs.innerHTML = '';
+  for (const x of secs) {
+    const t = document.createElement('div'); t.className = 'tab' + (x.id === procTab ? ' active' : '');
+    t.innerHTML = '<span></span><i class="dot"></i>';
+    t.firstChild.textContent = x.label;
+    const dot = t.querySelector('.dot'), inD = pdef(x.id, 'In');
+    if (inD) { const draw = () => dot.classList.toggle('on', sectionOn(c.ch, x.id)); draw(); preg(pk(c.ch, inD), draw); } else dot.remove();
+    t.onclick = () => { procTab = x.id; renderProc(); };
+    tabs.appendChild(t);
+  }
+  const body = $('#procBody'); body.innerHTML = '';
+  ({ hpf: secHpf, gate: secGate, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
+}
+
+// --- generic controls ---
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function group(title, ...kids) { const g = el('div', 'pgroup'); if (title) g.appendChild(el('h3', null, title)); const r = el('div', 'prow'); r.append(...kids.filter(Boolean)); g.appendChild(r); return g; }
+
+function pknob(ch, d, label, opts = {}) {
+  if (!d) return null;
+  const w = el('div', 'pk' + (canWrite(d) ? '' : ' ro'));
+  w.innerHTML = `<span class="pl"></span><svg viewBox="0 0 36 36" class="knob"><path class="trk" d="M8.1 27.9 A13 13 0 1 1 27.9 27.9"/><path class="val"/><line class="ptr" x1="18" y1="18" x2="18" y2="7"/></svg><span class="pv"></span>`;
+  w.querySelector('.pl').textContent = label || d.name;
+  const val = w.querySelector('.val'), ptr = w.querySelector('.ptr'), pv = w.querySelector('.pv'), svg = w.querySelector('svg');
+  const get = opts.get || (() => praw(ch, d)), put = opts.put || ((v) => psend(ch, d, v));
+  const max = opts.max || 127, fmt = opts.fmt || ((v) => pfmt(d, v));
+  const draw = () => {
+    const v = get(), a = -135 + v / max * 270, r = a * Math.PI / 180;
+    val.setAttribute('d', `M8.1 27.9 A13 13 0 ${a > 45 ? 1 : 0} 1 ${(18 + 13 * Math.sin(r)).toFixed(2)} ${(18 - 13 * Math.cos(r)).toFixed(2)}`);
+    ptr.setAttribute('transform', `rotate(${a} 18 18)`);
+    pv.textContent = fmt(v);
+    if (opts.after) opts.after();
+  };
+  draw();
+  for (const k of opts.keys || [pk(ch, d)]) preg(k, draw);
+  w.title = canWrite(d) ? `${label || d.name}: drag up/down or scroll (Shift for fine)${opts.zero != null || d.scale === 'bip' ? ', double-click to reset' : ''}` : 'Read only (not verified on a real mixer yet)';
+  if (!canWrite(d)) return w;
+  const key = (opts.keys || [pk(ch, d)])[0];
+  const set = (v) => { v = Math.max(0, Math.min(max, Math.round(v))); if (v !== get()) { put(v); draw(); } };
+  const step = opts.step || 0.8;
+  let y0 = 0, v0 = 0;
+  svg.addEventListener('pointerdown', (e) => { svg.setPointerCapture(e.pointerId); touched.add(key); y0 = e.clientY; v0 = get(); });
+  svg.addEventListener('pointermove', (e) => { if (svg.hasPointerCapture(e.pointerId)) set(v0 + (y0 - e.clientY) * step * (e.shiftKey ? 0.25 : 1)); });
+  const end = () => setTimeout(() => touched.delete(key), 300);
+  svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end);
+  svg.addEventListener('wheel', (e) => { e.preventDefault(); set(get() + (e.deltaY < 0 ? 1 : -1) * (opts.wheel || 1)); }, { passive: false });
+  const zero = opts.zero ?? (d.scale === 'bip' ? 64 : null);
+  if (zero != null) svg.addEventListener('dblclick', () => set(zero));
+  return w;
+}
+
+function ptoggle(ch, d, label, after) {
+  if (!d) return null;
+  const b = el('button', 'ptg', label || d.name);
+  b.disabled = !canWrite(d);
+  const draw = () => { b.classList.toggle('on', praw(ch, d) === 1); if (after) after(); };
+  draw(); preg(pk(ch, d), draw);
+  b.onclick = () => psend(ch, d, praw(ch, d) === 1 ? 0 : 1);
+  return b;
+}
+
+function pseg(ch, d, after) {
+  if (!d) return null;
+  const w = el('div'); w.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:3px';
+  w.appendChild(el('span', 'pl', d.name)).style.cssText = 'font-size:10px;color:var(--dim)';
+  const seg = el('div', 'seg');
+  const btns = d.options.map((o, i) => { const b = el('button', null, o); b.disabled = !canWrite(d); b.onclick = () => psend(ch, d, i); seg.appendChild(b); return b; });
+  const draw = () => { btns.forEach((b, i) => b.classList.toggle('on', praw(ch, d) === i)); if (after) after(); };
+  draw(); preg(pk(ch, d), draw);
+  w.appendChild(seg);
+  return w;
+}
+
+// --- graphs ---
+const svgNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) { const e = document.createElementNS(svgNS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+
+// biquad (RBJ cookbook) magnitude, for drawing the EQ curve
+function rbj(type, f0, g, Q, fs = 48000) {
+  const A = Math.pow(10, g / 40), w0 = 2 * Math.PI * Math.min(f0, fs * 0.49) / fs, cw = Math.cos(w0), al = Math.sin(w0) / (2 * Q), sA = 2 * Math.sqrt(A) * al;
+  let b0, b1, b2, a0, a1, a2;
+  if (type === 'bell') { b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A; }
+  else if (type === 'ls') { b0 = A * ((A + 1) - (A - 1) * cw + sA); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sA); a0 = (A + 1) + (A - 1) * cw + sA; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sA; }
+  else if (type === 'hs') { b0 = A * ((A + 1) + (A - 1) * cw + sA); b1 = -2 * A * ((A - 1) + (A + 1) * cw); b2 = A * ((A + 1) + (A - 1) * cw - sA); a0 = (A + 1) - (A - 1) * cw + sA; a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sA; }
+  else { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }   // high-pass
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0];
+}
+function magDb(c, f, fs = 48000) {
+  const w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+  const nr = c[0] + c[1] * c1 + c[2] * c2, ni = -(c[1] * s1 + c[2] * s2), dr = 1 + c[3] * c1 + c[4] * c2, di = -(c[3] * s1 + c[4] * s2);
+  return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+const octQ = (n) => Math.sqrt(Math.pow(2, n)) / (Math.pow(2, n) - 1);
+
+function eqGraph(c) {
+  const W = 960, H = 190, R = 18, svg = svgEl('svg', { class: 'pgraph', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
+  const fx = (f) => Math.log(f / 20) / Math.log(1000) * W, gy = (g) => H / 2 - g / R * (H / 2 - 8);
+  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { svg.appendChild(svgEl('line', { class: 'grid', x1: fx(f), x2: fx(f), y1: 0, y2: H })); const t = svgEl('text', { x: fx(f) + 3, y: H - 4 }); t.textContent = f >= 1000 ? f / 1000 + 'k' : f; svg.appendChild(t); }
+  for (const g of [-12, -6, 6, 12]) { svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: W, y1: gy(g), y2: gy(g) })); const t = svgEl('text', { x: 3, y: gy(g) - 2 }); t.textContent = (g > 0 ? '+' : '') + g; svg.appendChild(t); }
+  svg.appendChild(svgEl('line', { class: 'grid zero', x1: 0, x2: W, y1: gy(0), y2: gy(0) }));
+  const area = svgEl('path', { class: 'area' }), curve = svgEl('path', { class: 'curve' });
+  svg.append(area, curve);
+  const bandCols = { LF: '#ff8a4c', LM: '#ffd84c', HM: '#6be08a', HF: '#4fb3ff' };
+  const dots = {};
+  for (const b of ['LF', 'LM', 'HM', 'HF']) { dots[b] = svgEl('circle', { r: 6, class: 'dotb', fill: bandCols[b] }); svg.appendChild(dots[b]); }
+  const draw = () => {
+    const filters = [], peqIn = sectionOn(c.ch, 'peq');
+    for (const b of ['LF', 'LM', 'HM', 'HF']) {
+      const g = pval(pdef('peq', 'Gain', b), praw(c.ch, pdef('peq', 'Gain', b)));
+      const f = pval(pdef('peq', 'Freq', b), praw(c.ch, pdef('peq', 'Freq', b)));
+      const wd = pval(pdef('peq', 'Width', b), praw(c.ch, pdef('peq', 'Width', b)));
+      const td = pdef('peq', 'Type', b), shelf = td && praw(c.ch, td) === 1;
+      if (peqIn) filters.push(rbj(shelf ? (b === 'LF' ? 'ls' : 'hs') : 'bell', f, g, shelf ? 0.707 : octQ(wd)));
+      dots[b].setAttribute('cx', fx(f)); dots[b].setAttribute('cy', gy(g)); dots[b].setAttribute('opacity', peqIn ? 1 : .35);
+    }
+    const hIn = pdef('hpf', 'In'), hasHpf = procSections(c).some(x => x.id === 'hpf');
+    if (hasHpf && praw(c.ch, hIn) === 1) filters.push(rbj('hp', pval(pdef('hpf', 'Frequency'), praw(c.ch, pdef('hpf', 'Frequency'))), 0, 0.707));
+    let d = '';
+    for (let i = 0; i <= 240; i++) {
+      const f = 20 * Math.pow(1000, i / 240), g = filters.reduce((a, k) => a + magDb(k, f), 0);
+      d += (i ? 'L' : 'M') + fx(f).toFixed(1) + ' ' + Math.max(0, Math.min(H, gy(g))).toFixed(1);
+    }
+    curve.setAttribute('d', d); curve.classList.toggle('off', !peqIn);
+    area.setAttribute('d', d + `L${W} ${gy(0)}L0 ${gy(0)}Z`);
+  };
+  draw();
+  for (const p of PROC.params) if (p.sec === 'peq' || p.sec === 'hpf') preg(pk(c.ch, p), draw);
+  return svg;
+}
+
+function compGraph(c) {
+  const S = 190, lo = -60, hi = 18, svg = svgEl('svg', { class: 'pgraph small', viewBox: `0 0 ${S} ${S}` });
+  const px = (db) => (db - lo) / (hi - lo) * S, py = (db) => S - (db - lo) / (hi - lo) * S;
+  for (const g of [-48, -36, -24, -12, 0, 12]) { svg.appendChild(svgEl('line', { class: 'grid', x1: px(g), x2: px(g), y1: 0, y2: S })); svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: S, y1: py(g), y2: py(g) })); }
+  const t = svgEl('text', { x: 4, y: 11 }); t.textContent = 'out'; svg.appendChild(t);
+  const t2 = svgEl('text', { x: S - 16, y: S - 4 }); t2.textContent = 'in'; svg.appendChild(t2);
+  svg.appendChild(svgEl('line', { class: 'grid zero', x1: px(lo), y1: py(lo), x2: px(hi), y2: py(hi) }));
+  const curve = svgEl('path', { class: 'curve' }); svg.appendChild(curve);
+  const draw = () => {
+    const T = pval(pdef('comp', 'Threshold'), praw(c.ch, pdef('comp', 'Threshold')));
+    const Rt = pval(pdef('comp', 'Ratio'), praw(c.ch, pdef('comp', 'Ratio')));
+    const G = pval(pdef('comp', 'Gain'), praw(c.ch, pdef('comp', 'Gain')));
+    const soft = praw(c.ch, pdef('comp', 'Knee')) === 1, K = soft ? 10 : 0, on = sectionOn(c.ch, 'comp');
+    const slope = Rt === Infinity ? 0 : 1 / Rt;
+    let d = '';
+    for (let i = 0; i <= 120; i++) {
+      const x = lo + (hi - lo) * i / 120;
+      let y = x;
+      if (on) {
+        if (K && Math.abs(x - T) <= K / 2) y = x + (slope - 1) * Math.pow(x - T + K / 2, 2) / (2 * K);
+        else if (x > T) y = T + (x - T) * slope;
+        y += G;
+      }
+      d += (i ? 'L' : 'M') + px(x).toFixed(1) + ' ' + Math.max(0, Math.min(S, py(y))).toFixed(1);
+    }
+    curve.setAttribute('d', d); curve.classList.toggle('off', !on);
+  };
+  draw();
+  for (const p of PROC.params) if (p.sec === 'comp') preg(pk(c.ch, p), draw);
+  return svg;
+}
+
+// --- sections ---
+function secHpf(c, body) {
+  const ch = c.ch;
+  body.append(eqGraph(c));
+  body.appendChild(el('div', 'prow')).append(
+    group('High-pass filter', ptoggle(ch, pdef('hpf', 'In')), pknob(ch, pdef('hpf', 'Frequency'))),
+    group('Polarity', ptoggle(ch, pdef('hpf', 'Polarity'), 'Ø Invert')));
+}
+function secGate(c, body) {
+  const ch = c.ch, k = (n) => pknob(ch, pdef('gate', n));
+  body.appendChild(el('div', 'prow')).append(
+    group('Gate', ptoggle(ch, pdef('gate', 'In')), k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
+}
+function secPeq(c, body) {
+  const ch = c.ch;
+  body.append(eqGraph(c));
+  const row = body.appendChild(el('div', 'prow'));
+  row.append(group('PEQ', ptoggle(ch, pdef('peq', 'In'))));
+  const names = { LF: 'Low', LM: 'Low-mid', HM: 'High-mid', HF: 'High' };
+  for (const b of ['LF', 'LM', 'HM', 'HF']) {
+    row.append(group(names[b], pseg(ch, pdef('peq', 'Type', b)), pknob(ch, pdef('peq', 'Gain', b)), pknob(ch, pdef('peq', 'Freq', b)), pknob(ch, pdef('peq', 'Width', b))));
+  }
+}
+function secComp(c, body) {
+  const ch = c.ch, k = (n) => pknob(ch, pdef('comp', n));
+  const top = body.appendChild(el('div', 'prow'));
+  top.append(compGraph(c), group('Compressor', ptoggle(ch, pdef('comp', 'In')), pseg(ch, pdef('comp', 'Type')), pseg(ch, pdef('comp', 'Knee'))));
+  body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Ratio'), k('Attack'), k('Release'), k('Gain')));
+}
+function secDelay(c, body) {
+  const ch = c.ch, hiD = pdef('delay', 'Time (high)'), loD = pdef('delay', 'Time (low)');
+  const MAX = 16383, rate = PROC.sampleRate / 1000;
+  const get = () => (praw(ch, hiD) << 7) | praw(ch, loD);
+  const put = (smp) => { psend(ch, hiD, smp >> 7); psend(ch, loD, smp & 0x7F); };
+  const fmt = (smp) => (smp / rate).toFixed(1) + ' ms';
+  const input = el('input', 'msin'); input.type = 'number'; input.min = 0; input.max = (MAX / rate).toFixed(1); input.step = 0.1;
+  input.disabled = !canWrite(hiD);
+  const sync = () => { if (document.activeElement !== input) input.value = (get() / rate).toFixed(1); };
+  input.onchange = () => { const ms = Math.max(0, Math.min(MAX / rate, +input.value || 0)); put(Math.round(ms * rate)); sync(); };
+  const knobEl = pknob(ch, hiD, 'Time', { get, put, max: MAX, fmt, step: 40, wheel: 48, zero: 0, keys: [pk(ch, hiD), pk(ch, loD)], after: sync });
+  const ms = el('div'); ms.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:3px';
+  ms.append(el('span', 'pl', 'Time (ms)'), input); ms.firstChild.style.cssText = 'font-size:10px;color:var(--dim)';
+  sync();
+  body.appendChild(el('div', 'prow')).append(group('Delay', ptoggle(ch, pdef('delay', 'In')), knobEl, ms));
+}
+function secGeq(c, body) {
+  const ch = c.ch, d = pdef('geq', 'Band');
+  const wrap = el('div', 'geq');
+  PROC.geqBands.forEach((lbl, band) => {
+    const b = el('div', 'gb'), v = el('span', 'gvv'), r = el('input'); r.type = 'range'; r.min = 0; r.max = 127;
+    r.disabled = !canWrite(d);
+    const key = pk(ch, d, band);
+    const draw = () => { const x = praw(ch, d, band); r.value = x; const g = pval(d, x); v.textContent = Math.abs(g) < 0.05 ? '0' : (g > 0 ? '+' : '') + g.toFixed(1); };
+    draw(); preg(key, draw);
+    r.oninput = () => psend(ch, d, +r.value, band);
+    r.onpointerdown = () => touched.add(key); r.onpointerup = r.onpointercancel = () => setTimeout(() => touched.delete(key), 300);
+    r.ondblclick = () => psend(ch, d, 64, band);
+    b.append(v, r, el('span', 'gl', lbl)); wrap.appendChild(b);
+  });
+  const flat = el('button', 'btn', 'Flat'); flat.disabled = !canWrite(d);
+  flat.onclick = () => { if (confirm('Set all 28 GEQ bands to 0 dB?')) PROC.geqBands.forEach((_, band) => psend(ch, d, 64, band)); };
+  body.appendChild(el('div', 'prow')).append(group('Graphic EQ', ptoggle(ch, pdef('geq', 'In')), flat));
+  body.append(group(null, wrap));
 }
 
 // meter scale: -60 dB at the bottom, +18 at the top, 0 dB at about 3/4 height

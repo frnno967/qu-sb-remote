@@ -6,7 +6,7 @@ import time
 
 import math
 
-from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8
+from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
 from qu_link import msg as link_msg, REC, INPUTS
 
 N = 0  # MIDI channel 1
@@ -14,7 +14,18 @@ DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass'
               'Gtr 1', 'Gtr 2', 'Keys L', 'Keys R', 'Vox 1', 'Vox 2', 'Vox 3', 'Pastor']
 DEMO_LINKS = {10}       # desk-linked pairs at start, by zero-based left input: Keys L + Keys R (11+12)
 # Parameters a desk link copies to the partner input. Pan and solo stay separate per channel.
-LINKED_PARAMS = {0x17, 0x20, 0x19, 0x69, 0x52}   # fader, sends, gain, 48V, USB trim
+LINKED_PARAMS = {0x17, 0x20, 0x19, 0x69, 0x52} | {d['id'] for d in PROC}   # fader, sends, gain, 48V, trim, processing
+# Processing defaults as a real Qu-SB reports them (fw 1.97), by parameter ID
+PROC_DEFAULTS = {0x01: 0x40, 0x02: 0x15, 0x03: 0x38, 0x04: 0x00, 0x05: 0x40, 0x06: 0x2A, 0x07: 0x35,
+                 0x09: 0x40, 0x0A: 0x59, 0x0B: 0x35, 0x0D: 0x40, 0x0E: 0x72, 0x0F: 0x38, 0x10: 0x00, 0x11: 0x01,
+                 0x61: 0x01, 0x62: 0x32, 0x63: 0x11, 0x64: 0x00, 0x65: 0x57, 0x66: 0x5B, 0x67: 0x00, 0x68: 0x00,
+                 0x41: 0x0B, 0x42: 0x36, 0x43: 0x3C, 0x44: 0x33, 0x45: 0x2A, 0x46: 0x00,
+                 0x6B: 0x00, 0x6C: 0x00, 0x6D: 0x00, 0x13: 0x2C, 0x14: 0x00, 0x6A: 0x00, 0x71: 0x00}
+# A few settings so the demo's processing screens have something to show (input index -> {id: value})
+DEMO_PROC = {0: {0x46: 1, 0x44: 0x40, 0x01: 0x58, 0x02: 0x0C, 0x05: 0x28, 0x06: 0x38, 0x68: 1},   # Kick
+             1: {0x46: 1, 0x14: 1, 0x13: 0x30, 0x09: 0x50},                                       # Snare
+             12: {0x14: 1, 0x13: 0x3A, 0x68: 1, 0x66: 0x48, 0x0D: 0x4C, 0x10: 1},               # Vox 1
+             15: {0x14: 1, 0x13: 0x38, 0x68: 1, 0x6B: 1, 0x6D: 0x60, 0x6C: 0x03}}                # Pastor
 HEARTBEAT_TIMEOUT = 6   # like the real mixer: no UDP heartbeat for this long closes the Qu-Pad connection
 
 
@@ -41,6 +52,15 @@ def _initial_state():
             st[c['ch']]['p'] = {0x54: 0x40, 0x51: 0}
         elif c['kind'] != 'mutegroup':
             st[c['ch']]['p'] = {0x51: 0}
+        st[c['ch']]['geq'] = {}
+        for sec in PROC_SECTIONS:
+            if c['kind'] not in sec['kinds']: continue
+            for d in PROC:
+                if d['sec'] == sec['id'] and d['id'] != GEQ_ID: st[c['ch']]['p'][d['id']] = PROC_DEFAULTS.get(d['id'], 0)
+            if sec['id'] == 'geq': st[c['ch']]['geq'] = {b: 0x40 for b in range(len(GEQ_BANDS))}
+        if c['kind'] == 'input': st[c['ch']]['p'].update(DEMO_PROC.get(i, {}))
+    st[0x67]['geq'].update({2: 0x48, 3: 0x46, 12: 0x38, 13: 0x36, 22: 0x44})   # a little GEQ on Main LR
+    st[0x67]['p'][0x71] = 1
     return st
 
 
@@ -136,6 +156,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     if acc['id'] == 0x17: x['fader'] = acc['va']
                     elif acc['id'] == 0x20: x['send'][v] = acc['va']
                     elif acc['id'] == 0x16: x['pan'][v] = acc['va']
+                    elif acc['id'] == GEQ_ID: x['geq'][v] = acc['va']
                     elif acc['id'] in ds: ds[acc['id']][v] = acc['va']
                     elif acc['id'] == 0x51:
                         x['p'][0x51] = acc['va']
@@ -156,6 +177,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     out([0x90 | N, c['ch'], 0x7F if x['mute'] else 0x3F, 0x80 | N, c['ch'], 0])
                     for pid, va in x['p'].items():
                         nrpn(c['ch'], pid, va, 0x07 if pid not in (0x57, 0x12, 0x5D) else 0x00)
+                    for band, va in x['geq'].items(): nrpn(c['ch'], GEQ_ID, va, band)
                     if c['kind'] in ('input', 'stereo', 'fxret'):
                         for vx, v in x['send'].items(): nrpn(c['ch'], 0x20, v, vx)
                         nrpn(c['ch'], 0x16, x['pan'][0x07], 0x07)

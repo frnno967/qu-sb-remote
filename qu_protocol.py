@@ -43,7 +43,7 @@ BUSES = [
 
 
 def blank_state():
-    return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}} for c in CHANNELS}
+    return {c['ch']: {'fader': 0, 'mute': False, 'name': '', 'pan': {}, 'send': {}, 'p': {}, 'geq': {}} for c in CHANNELS}
 
 
 # Per-channel parameters kept in state[ch]['p'][id] (NRPN parameter IDs from the Qu MIDI protocol)
@@ -57,6 +57,71 @@ CH_PARAMS = {
     0x54: 'stereo trim',    # ST1-3 trim, same range
     0x51: 'PAFL (solo)',    # 0 off / 1 on, VX 07 (the mixer reports changes, e.g. when another solo cancels it)
 }
+# ---------- channel processing ----------
+# Which channel kinds have each processing section, as reported in a real Qu-SB's full sync (fw 1.97).
+PROC_SECTIONS = [
+    {'id': 'hpf', 'label': 'HPF', 'kinds': ['input', 'stereo', 'fxret']},
+    {'id': 'gate', 'label': 'Gate', 'kinds': ['input', 'stereo']},
+    {'id': 'peq', 'label': 'PEQ', 'kinds': ['input', 'stereo', 'fxret', 'mix', 'main', 'group', 'matrix']},
+    {'id': 'comp', 'label': 'Comp', 'kinds': ['input', 'stereo', 'mix', 'main', 'group', 'matrix']},
+    {'id': 'delay', 'label': 'Delay', 'kinds': ['input', 'stereo', 'fxret', 'mix', 'main', 'group', 'matrix']},
+    {'id': 'geq', 'label': 'GEQ', 'kinds': ['mix', 'main', 'group', 'matrix']},
+]
+# Processing parameters, kept in state[ch]['p'][id] (GEQ bands in state[ch]['geq'][band]).
+# The IDs come from the mixer's full sync, matched to settings by their default values. Which ID is
+# which setting, and every range and scale below, is a GUESS until checked on the desk: set
+# 'verified': True on an entry once it has been. Unverified parameters are read-only on a real mixer
+# unless the app is started with --allow-unverified (the demo mixer always allows them).
+# Scales (raw 0-127 -> display): bool; enum (options); lin min..max; bip (64 = 0, +-max);
+# log min..max (exponential); ratio (log 1..max, 127 = infinity). Delay time is 14 bits over two IDs.
+def _p(pid, sec, name, scale, band=None, **kw):
+    return dict(id=pid, sec=sec, name=name, scale=scale, band=band, verified=False, **kw)
+
+PROC = [
+    _p(0x14, 'hpf', 'In', 'bool'),
+    _p(0x13, 'hpf', 'Frequency', 'log', min=20, max=2000, unit='Hz'),
+    _p(0x6A, 'hpf', 'Polarity', 'bool'),
+    _p(0x46, 'gate', 'In', 'bool'),
+    _p(0x44, 'gate', 'Threshold', 'lin', min=-72, max=18, unit='dB'),
+    _p(0x45, 'gate', 'Depth', 'lin', min=0, max=60, unit='dB', sign=False),
+    _p(0x41, 'gate', 'Attack', 'log', min=0.05, max=300, unit='ms'),
+    _p(0x43, 'gate', 'Hold', 'log', min=10, max=5000, unit='ms'),
+    _p(0x42, 'gate', 'Release', 'log', min=10, max=1000, unit='ms'),
+    _p(0x11, 'peq', 'In', 'bool'),
+    _p(0x04, 'peq', 'Type', 'enum', band='LF', options=['Bell', 'Shelf']),
+    _p(0x01, 'peq', 'Gain', 'bip', band='LF', max=15, unit='dB'),
+    _p(0x02, 'peq', 'Freq', 'log', band='LF', min=20, max=20000, unit='Hz'),
+    _p(0x03, 'peq', 'Width', 'log', band='LF', min=1.5, max=1 / 9, unit='oct'),
+    _p(0x05, 'peq', 'Gain', 'bip', band='LM', max=15, unit='dB'),
+    _p(0x06, 'peq', 'Freq', 'log', band='LM', min=20, max=20000, unit='Hz'),
+    _p(0x07, 'peq', 'Width', 'log', band='LM', min=1.5, max=1 / 9, unit='oct'),
+    _p(0x09, 'peq', 'Gain', 'bip', band='HM', max=15, unit='dB'),
+    _p(0x0A, 'peq', 'Freq', 'log', band='HM', min=20, max=20000, unit='Hz'),
+    _p(0x0B, 'peq', 'Width', 'log', band='HM', min=1.5, max=1 / 9, unit='oct'),
+    _p(0x10, 'peq', 'Type', 'enum', band='HF', options=['Bell', 'Shelf']),
+    _p(0x0D, 'peq', 'Gain', 'bip', band='HF', max=15, unit='dB'),
+    _p(0x0E, 'peq', 'Freq', 'log', band='HF', min=20, max=20000, unit='Hz'),
+    _p(0x0F, 'peq', 'Width', 'log', band='HF', min=1.5, max=1 / 9, unit='oct'),
+    _p(0x68, 'comp', 'In', 'bool'),
+    _p(0x61, 'comp', 'Type', 'enum', options=['Manual Peak', 'Manual RMS', 'Slow Opto', 'Punchbag']),
+    _p(0x66, 'comp', 'Threshold', 'lin', min=-46, max=18, unit='dB'),
+    _p(0x65, 'comp', 'Ratio', 'ratio', max=20),
+    _p(0x62, 'comp', 'Attack', 'log', min=0.3, max=300, unit='ms'),
+    _p(0x63, 'comp', 'Release', 'log', min=100, max=2000, unit='ms'),
+    _p(0x67, 'comp', 'Gain', 'lin', min=0, max=18, unit='dB'),
+    _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft']),
+    _p(0x6B, 'delay', 'In', 'bool'),
+    _p(0x6C, 'delay', 'Time (high)', 'delay_hi'),
+    _p(0x6D, 'delay', 'Time (low)', 'delay_lo'),
+    _p(0x71, 'geq', 'In', 'bool'),
+    _p(0x70, 'geq', 'Band', 'bip', max=12, unit='dB'),        # VX = band 0-27
+]
+PROC_BY_ID = {d['id']: d for d in PROC}
+GEQ_ID = 0x70
+GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '315', '400', '500', '630',
+             '800', '1k', '1k25', '1k6', '2k', '2k5', '3k15', '4k', '5k', '6k3', '8k', '10k', '12k5', '16k']
+DELAY_SAMPLE_RATE = 48000   # guess: delay time in samples at 48 kHz (14 bits = 341 ms, the Qu's input delay)
+
 # dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
 WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51}
@@ -263,6 +328,13 @@ class QuMixer:
         self._nrpn_out(ch, pid, va, vx)
         self._apply_param(ch, pid, va, vx)
 
+    def set_proc(self, ch, pid, va, vx=0x07):
+        """Write a processing parameter (see PROC). The caller decides whether that is allowed."""
+        if pid not in PROC_BY_ID: return
+        self._nrpn_out(ch, pid, va, vx)
+        if pid == GEQ_ID: self._apply(ch, 'geq', va, vx)
+        else: self._apply(ch, 'p', va, pid)
+
     def _apply_param(self, ch, pid, va, vx):
         if pid in DS_PARAMS:
             self.ds[pid][vx] = va
@@ -318,6 +390,8 @@ class QuMixer:
                 elif pid == 0x20: self._apply(ch, 'send', va, v)
                 elif pid == 0x16: self._apply(ch, 'pan', va, v)
                 elif pid in CH_PARAMS or pid in DS_PARAMS: self._apply_param(ch, pid, va, v)
+                elif pid == GEQ_ID: self._apply(ch, 'geq', va, v)
+                elif pid in PROC_BY_ID: self._apply(ch, 'p', va, pid)
         elif hi == 0xC0:
             self._emit('scene', d[0] + 1)
 

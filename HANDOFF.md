@@ -99,4 +99,14 @@ Raw captures are on the Ubuntu computer in `~/qu-sb-captures/` (outside the repo
 4. **Extend the simulated mixer** (`mock_mixer.py`) with the new parameters so `--demo` shows them.
 5. **Use the Qu-Pad protocol (TCP 51326) where MIDI stops.** FX settings, the graphic EQ on outputs, routing and patching, and some system settings may only be reachable there. Capture Qu-Pad over USB from the Mac (`rvictl`, as for the desk link) and decode with the same snapshot-and-diff approach.
 
+**Progress (2026-12-21, Ubuntu): UI built first, protocol to be verified later.**
+- `qu_protocol.py`: `PROC_SECTIONS` (which channel kinds have HPF, gate, PEQ, comp, delay, GEQ, taken from the real sync) and `PROC` (one entry per parameter: ID, section, band, scale and range, `verified`). `QuMixer.set_proc()` writes; incoming NRPNs for these IDs land in `state[ch]['p'][id]`, GEQ bands (ID 0x70, VX = band) in `state[ch]['geq'][band]`.
+- Mapping guesses in `PROC` (all `verified: False`): PEQ 01-11 (LF 01-04, LM 05-07, HM 09-0B, HF 0D-10, 11 in; gain 0x40 = 0 dB; freq log 20 Hz-20 kHz); comp 61 type, 62 attack, 63 release, 64 knee, 65 ratio, 66 threshold, 67 gain, 68 in; gate 41 attack, 42 release, 43 hold, 44 threshold, 45 depth, 46 in; HPF 13 freq, 14 in; 6A polarity; delay 6B in, 6C/6D = 14-bit time in samples at 48 kHz (max 341 ms); GEQ 70 band gain (0x40 = 0 dB), 71 in. Real input 1 defaults decode to PEQ 63 Hz / 196 Hz / 2.53 kHz / 9.86 kHz, HPF 99 Hz.
+- Still unknown, not in the UI: 47/48/49 on FX sends 00-03 (FX parameters?), 56 on stereo outputs (VA 0x25 = centre: balance?), 5E on groups.
+- `server.py`: sends the table in `hello` (`proc`); `{t: 'proc'}` writes only if the parameter is verified, or in `--demo`, or with the new `--allow-unverified` flag.
+- `public/index.html`: PROC button on each strip opens the processing screen (tabs per section, ◀ ▶ channel stepping, PEQ+HPF response curve, compressor transfer curve, delay knob + ms box, 28 GEQ sliders with Flat). Unverified controls are read-only with a notice. Processing is copied to the partner only for app-only links, as for the other controls.
+- `mock_mixer.py`: real default values for every channel kind, demo settings on Kick, Snare, Vox 1, Pastor and Main LR's GEQ; desk-linked inputs share processing.
+- Tested: demo in headless Chrome (all tabs render, no JS errors), write/re-sync round trip against the simulated mixer, and read-only display against the real desk.
+- **Next:** verify on the desk with `param_capture.py` (step list: change one setting at a time in Qu-Pad on Input 3, min/max/middle, ~3 s pauses, noting displayed values), correct `PROC`, set `verified: True`; then a write test per section with the user's OK.
+
 **For that session:** have Qu-Pad handy, and a channel whose settings can be changed for the write tests. Remember the mixer allows only one MIDI client: close the app before running captures.
