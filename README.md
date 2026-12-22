@@ -87,6 +87,8 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 ## Processing screens
 Press **PROC** on a strip to open its processing: HPF, gate, ducker (inputs), PEQ, compressor, delay and (on outputs) GEQ. ◀ ▶ step through channels, and the dot on each tab shows whether that section is switched in. On the EQ curve, drag a band's dot to set its frequency (left/right) and gain (up/down), and scroll over it to change its width; the grey dot is the HPF frequency. On the gate and compressor curves, drag the dot left/right to set the threshold.
 
+**FX presets:** each FX return strip (**Stereo & FX Ret** layer) has a menu showing the preset in that FX unit. Pick another factory preset to load it; the app asks first, because loading replaces the unit's settings. Like the ducker, this uses the connection on Qu-Pad's port. Presets saved in the mixer's user library aren't listed.
+
 **Ducker:** it shares the channel's insert slot, so it only works while **Slot** is set to **Ducker**. Switching **Trigger** to **Gang** makes the mixer reset the ducker's levels and times to their defaults. The MIDI protocol doesn't include the ducker, so it uses the same second connection as the stereo links; if that isn't available, the Ducker tab is hidden. Changes made in Qu-Pad show up within a few seconds.
 
 A&H doesn't document which MIDI number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) was worked out by changing each setting in Qu-Pad and comparing what Qu-Pad shows with what the mixer reports. Every setting on these screens has been checked that way on a Qu-SB (firmware 1.97). Writing from the app's protocol code was tested on the desk for the PEQ, HPF, gate, compressor and delay (not yet for polarity and the GEQ, nor by clicking the app's screens).
@@ -127,8 +129,8 @@ Everything is saved to `qu_probe_log.txt`.
 - `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands, and the processing parameter table (`PROC`)
 - `discovery.py` – network search for mixers
 - `public/index.html` – the whole UI (one file)
-- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links and the ducker on a simulated Qu-Pad port
-- `qu_link.py` – desk stereo links and the ducker over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
+- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links, the ducker and FX presets on a simulated Qu-Pad port
+- `qu_link.py` – desk stereo links, the ducker and FX presets over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
 - `qu_probe.py` – read-only mixer test
 - `tools/param_capture.py`, `tools/snapshot_capture.py` – read-only capture tools for mapping mixer settings (log every change, or compare full-state snapshots)
 - `linux_launcher.py` – creates, repairs or removes the Linux app-menu launcher

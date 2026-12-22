@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
-from qu_link import DUCK_PARAMS, DeskLink  # noqa: E402
+from qu_link import DUCK_PARAMS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PUBLIC = (HERE / 'public').resolve()
@@ -151,7 +151,7 @@ def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
-            'duck': duck_msg()['v'],
+            'duck': duck_msg()['v'], 'fx': desk.fx, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
             'proc': {'params': PROC + DUCK_PARAMS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS}
 
@@ -213,6 +213,8 @@ def on_client_message(m):
             mixer.set_proc(ch, d['id'], v, int(m.get('vx', 0)))
     elif t == 'duck':
         desk.set_duck(ch - 0x20, m.get('id'), int(m.get('v', -1)))
+    elif t == 'fx':
+        desk.recall_fx(int(m.get('n', -1)), int(m.get('v', -1)))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app
@@ -263,7 +265,8 @@ def start_scan():
 
 
 links = set(config.get('links', []))   # app-only links, used when the desk link can't be reached
-desk = DeskLink(lambda: broadcast({'t': 'links', **links_msg()}), lambda: broadcast(duck_msg()))
+desk = DeskLink(lambda: broadcast({'t': 'links', **links_msg()}), lambda: broadcast(duck_msg()),
+                lambda: broadcast({'t': 'fx', 'v': desk.fx}))
 mixer.on('update', lambda u: broadcast({'t': 'upd', **u}))
 mixer.on('ds', lambda d: broadcast({'t': 'ds', **d}))
 

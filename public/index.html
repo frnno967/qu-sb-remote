@@ -142,6 +142,7 @@
   .nofind { color: var(--dim); padding: 8px 4px; line-height: 1.5; }
   .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); margin-top: 12px; flex-wrap: wrap; }
   .procbtn { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer; }
+  .fxpreset { width: 100%; padding: 2px 3px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 9.5px; cursor: pointer; }
   .procbtn:hover { color: var(--text); border-color: var(--dim); }
   .route { display: flex; gap: 3px; width: 100%; }
   .rtog { flex: 1; min-width: 0; padding: 4px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9px; font-weight: 700; letter-spacing: .02em; cursor: pointer; }
@@ -332,6 +333,7 @@ const LAYERS = [
 // ---------- state ----------
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
+let fx = [], FX_PRESETS = [], FX_TYPES = {};     // what's in each FX unit (empty: not available), and the factory list
 let duck = {};      // ch -> ducker settings; empty when the Qu-Pad-port connection isn't up
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
 let RTA_FREQS = [], rtaData = null, rtaSink = null;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
@@ -352,6 +354,7 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
+    fx = m.fx || []; FX_PRESETS = m.fxPresets || []; FX_TYPES = m.fxTypes || {};
     if (m.proc) PROC = m.proc;
     if (m.rtaFreqs) RTA_FREQS = m.rtaFreqs;
     if (procCh != null) renderProc();
@@ -378,6 +381,9 @@ function onMsg(m) {
     const key = `ds:${m.id}:${m.vx}`;
     if (!touched.has(key)) refresh(key);
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
+  } else if (m.t === 'fx') {
+    const had = fx.length; fx = m.v;
+    if (had !== fx.length) scheduleRender(); else fx.forEach((_, n) => refresh('fx:' + n));
   } else if (m.t === 'duck') {
     const had = !!duck[procCh], old = duck; duck = m.v;
     for (const ch in duck) for (const id in duck[ch]) {
@@ -587,6 +593,26 @@ function strip(c, viaBus, isMaster) {
     pb.title = 'Processing: ' + procSections(c).map(x => x.label).join(', ');
     pb.onclick = () => openProc(c.ch);
     el.appendChild(pb);
+  }
+
+  // FX preset (FX return strips). The first, hidden option shows what's loaded, so any preset can be
+  // picked from the list, including the current one (to undo changes to its settings).
+  const fxn = c.ch - 0x08;
+  if (c.kind === 'fxret' && fx[fxn]) {
+    const sel = document.createElement('select'); sel.className = 'fxpreset';
+    const cur = new Option('', ''); cur.hidden = true; sel.add(cur);
+    for (const type of [...new Set(FX_PRESETS.map(p => p[1]))].sort((a, b) => a - b)) {
+      const g = document.createElement('optgroup'); g.label = FX_TYPES[type] || 'Other';
+      FX_PRESETS.forEach(([name, t], i) => { if (t === type) g.appendChild(new Option(name, i)); });
+      sel.add(g);
+    }
+    const draw = () => { if (!fx[fxn]) return; cur.textContent = fx[fxn].name; sel.value = ''; sel.title = `FX ${fxn + 1}: ${fx[fxn].name} (${FX_TYPES[fx[fxn].type] || 'effect'}). Pick a preset to load it.`; };
+    draw(); reg('fx:' + fxn, draw);
+    sel.onchange = () => {
+      const v = +sel.value; sel.value = '';
+      if (confirm(`Load "${FX_PRESETS[v][0]}" into FX ${fxn + 1}? This replaces its current settings.`)) send({ t: 'fx', n: fxn, v });
+    };
+    el.appendChild(sel);
   }
 
   // DCA / mute-group master: open the channel-assignment panel

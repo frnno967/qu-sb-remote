@@ -7,7 +7,7 @@ import time
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
-from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS
+from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
@@ -264,7 +264,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for t in tasks: t.cancel()
             writer.close()
 
-    # ---- Qu-Pad protocol, desk links and ducker only (see qu_link.py for the message formats) ----
+    # ---- Qu-Pad protocol, desk links, ducker and FX presets only (see qu_link.py for the message formats) ----
     link_writers = set()
     last_heartbeat = [time.monotonic()]
 
@@ -278,16 +278,26 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
 
     duck_defaults = {24: 0x7E98, 26: 0x8963, 28: 0x7B60, 30: 0x5C00, 32: 0x9400}   # record offset -> value
     duck = [{**duck_defaults, 34: 0, 35: 0, 36: 0, 38: 0} for _ in range(INPUTS)]
+    fx = [23, 32, 20, 2]                       # preset in each FX unit: EMT 250, Hall 480, Delay Vocal, ADT Classic
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
-    def set_duck(m):
+    def set_f7(m):
+        if m[1] == 0x11:                       # FX preset recall
+            n, preset = m[5], int.from_bytes(m[7:9], 'little')
+            if n < 4 and preset < len(FX_PRESETS): fx[n] = preset
+            return
         off, inp = duck_offsets.get((m[1], m[3])), m[5]
         if off is None or inp >= INPUTS: return
         duck[inp][off] = int.from_bytes(m[7:9], 'little')
         if off == 36 and duck[inp][36]: duck[inp].update(duck_defaults)     # Gang resets these, as the desk does
 
     def state_dump():
-        d = bytearray(REC * (INPUTS + 1))          # header, then one record per input
+        d = bytearray(FX_AT + 4 * FX_REC)          # header, one record per input, ..., FX units
+        for n, preset in enumerate(fx):
+            name, kind = FX_PRESETS[preset]
+            at = FX_AT + n * FX_REC
+            d[at - 1] = kind
+            d[at:at + len(name)] = name.encode()
         for i in range(INPUTS):
             for off, v in duck[i].items():
                 d[REC * (i + 1) + off:REC * (i + 1) + off + (2 if off in duck_defaults else 1)] = v.to_bytes(2 if off in duck_defaults else 1, 'little')
@@ -322,7 +332,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             while True:
                 head = await reader.readexactly(4)
                 if head[0] == 0xF7:
-                    set_duck(head + await reader.readexactly(5))
+                    set_f7(head + await reader.readexactly(5))
                     continue
                 if head[0] != 0x7F: break
                 ty, payload = head[1], await reader.readexactly(int.from_bytes(head[2:4], 'little'))

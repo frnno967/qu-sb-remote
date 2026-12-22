@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Desk channel links and the ducker on a Qu mixer, over the Qu-Pad protocol (TCP 51326). Standard library only.
+"""Desk channel links the ducker and FX presets on a Qu mixer, over the Qu-Pad protocol (TCP 51326). Standard library only.
 
-The Qu's MIDI protocol has no link or ducker command, but Qu-Pad's own protocol does. Worked out from a
+The Qu's MIDI protocol has no link, ducker or FX recall command, but Qu-Pad's own protocol does. Worked out from a
 Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath):
 
   TCP messages: 0x7F, type, length (uint16 little-endian), payload. The mixer also sends 9-byte
@@ -17,6 +17,8 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
                               set a ducker value (DUCK_PARAMS); not echoed or announced to anyone
     F7 47 47 06 00 <input> 00 <0|1> 00
                               channel's Ducker/Insert switch: 0 insert FX, 1 ducker
+    F7 11 11 09 00 <fx unit> 00 <preset LE16>
+                              recall a factory preset (index in FX_PRESETS) into FX unit 0-3
   UDP: the client sends 7F 25 00 00 to the mixer's UDP port every second, or the mixer closes the
   TCP connection after about 6 s. The mixer streams meters to the client's UDP port; we ignore them.
 
@@ -67,6 +69,34 @@ DUCK_PARAMS = [
 ]
 DUCK_BY_ID = {d['id']: d for d in DUCK_PARAMS}
 
+# Factory FX presets in the mixer's own order, (name, effect type). The index is what the recall command
+# takes: 23 recalls, covering every type, were checked against Qu-Pad (Qu-SB, fw 1.97).
+FX_PRESETS = [
+    ('ADT 2Trk Vox', 9), ('ADT Choral Dly', 9), ('ADT Classic', 9), ('ADT EkoChorus', 9), ('Arena 1', 3),
+    ('Arena 2', 3), ('Chamber Large', 3), ('Chamber Mid', 3), ('Chamber Small', 3), ('Chorus Bright', 8),
+    ('Chorus Classic', 8), ('Chorus Deep', 8), ('Delay 2tap', 10), ('Delay Brass', 10),
+    ('Delay Kraftwerk', 10), ('Delay Perc', 10), ('Delay Sax', 10), ('Delay Shimmer', 10),
+    ('Delay Slap', 10), ('Delay Stereo', 10), ('Delay Vocal', 10), ('Delay Vocal 2', 10), ('EMT + Echo', 4),
+    ('EMT 250', 4), ('EMT HF Vocal', 4), ('EMT Large', 4), ('EMT Live', 4), ('Empty Rack', 0),
+    ('Flange Classic', 7), ('Flange Hard', 7), ('Flange Jangle', 7), ('Flange Space', 7), ('Hall 480', 2),
+    ('Hall 481 Live', 2), ('Hall 482 Live', 2), ('Hall Barfoot', 2), ('Hall Brass', 3), ('Hall Bright', 2),
+    ('Hall Choral HF', 2), ('Hall Drums', 3), ('Hall Echo', 3), ('Hall Large', 2), ('Hall Massive', 3),
+    ('Hall Natural Small', 3), ('Hall Small Vocal', 2), ('Hall Small/Stage', 3), ('Hall Strings', 2),
+    ('Hall Wide Large', 2), ('Hall Wide Small', 3), ('Overheads', 2), ('Plate Big Echo', 2),
+    ('Plate Bright', 2), ("Plate Gold Dly'd", 2), ('Plate Gold US', 2), ('Plate Keys Barfoot', 2),
+    ('Plate Perc', 2), ('Plate Small Space', 2), ('Plate Snare', 2), ('Plate Vocal', 2),
+    ('Plate Vocal F', 2), ('Room KickBox', 5), ('Room Large', 5), ('Room Live Drums', 5),
+    ('Room PianoBar', 5), ('Room Small', 5), ('Room Speech', 2), ('Slap Reverse', 2), ('Slap Verb', 2),
+    ('SymphonicVox', 12), ('SymphonyStrngs', 12), ('Gate Echo', 14), ('Gate RevPan', 14),
+    ('Gate Short', 14), ('Gated Big Pan', 14), ('Gated Drum Big', 14), ('Gated Drums Sml', 14),
+    ('Gated Kick', 14), ('Gated Rev', 14), ('Gated Snare', 14), ('Gated Vocal', 14), ('Phaser Classic', 16),
+    ('Phaser Manual', 16), ('Phaser Spatial', 16),
+]
+FX_TYPES = {0: 'None', 2: 'Reverb: Classic', 3: 'Reverb: Hall', 4: 'Reverb: EMT', 5: 'Reverb: Room', 7: 'Flanger',
+            8: 'Chorus', 9: 'ADT Doubler', 10: 'Delay', 12: 'Symphonic Chorus', 14: 'Gated Verb', 16: 'Phaser'}
+FX_UNITS = 4
+FX_AT, FX_REC = 11574, 74       # state dump: preset name (20 bytes) of FX unit 1, distance to the next unit's
+
 
 def msg(ty, payload=b''):
     return bytes([0x7F, ty]) + struct.pack('<H', len(payload)) + payload
@@ -105,20 +135,35 @@ def ducker_from_state(state):
     return out
 
 
-class DeskLink:
-    """Keeps a Qu-Pad-style connection open to read and set desk links and the ducker.
+def fx_from_state(state):
+    """[{name, type}] for each FX unit from a 7F 06 state dump; empty if it doesn't look like FX data."""
+    out = []
+    for n in range(FX_UNITS):
+        at = FX_AT + n * FX_REC
+        name = bytes(state[at:at + 20]).split(b'\0')[0]
+        if len(state) < at + 20 or not name or not all(32 <= c < 127 for c in name):
+            return []
+        out.append({'name': name.decode('ascii'), 'type': state[at - 1]})
+    return out
 
-    on_change() is called whenever `pairs` or `connected` changes, on_duck() whenever `duck` does.
+
+class DeskLink:
+    """Keeps a Qu-Pad-style connection open to read and set desk links, the ducker and FX presets.
+
+    on_change() is called whenever `pairs` or `connected` changes, on_duck() whenever `duck` does,
+    on_fx() whenever `fx` does.
     """
 
-    def __init__(self, on_change=lambda: None, on_duck=lambda: None):
+    def __init__(self, on_change=lambda: None, on_duck=lambda: None, on_fx=lambda: None):
         self.on_change = on_change
         self.on_duck = on_duck
+        self.on_fx = on_fx
         self.host = ''
         self.port = PORT        # the demo's simulated mixer listens elsewhere
         self.connected = False
         self.pairs = set()
         self.duck = {}          # input (zero-based) -> {setting id: value}; empty = not available
+        self.fx = []            # per FX unit {name, type}; empty = not available
         self._duck_set = 0      # when we last changed a ducker setting
         self._refresh = lambda delay: None
         self._task = None
@@ -156,6 +201,19 @@ class DeskLink:
         self._refresh(0.6)      # switching to Gang makes the mixer reset the other settings
         return True
 
+    def recall_fx(self, unit, preset):
+        """Recall a factory preset into an FX unit (0-3), replacing its settings. False if it can't be done."""
+        if not (self.connected and self._writer) or not 0 <= unit < len(self.fx) or not 0 <= preset < len(FX_PRESETS):
+            return False
+        self._writer.write(struct.pack('<BBBBBBBH', 0xF7, 0x11, 0x11, 0x09, 0, unit, 0, preset))
+        self._refresh(0.4)
+        return True
+
+    def _set_fx(self, fx):
+        if fx != self.fx:
+            self.fx = fx
+            self.on_fx()
+
     def _set_duck(self, duck):
         if duck != self.duck:
             self.duck = duck
@@ -165,7 +223,9 @@ class DeskLink:
         if connected != self.connected or pairs != self.pairs:
             self.connected, self.pairs = connected, pairs
             self.on_change()
-        if not connected: self._set_duck({})
+        if not connected:
+            self._set_duck({})
+            self._set_fx([])
 
     async def _run(self):
         while True:
@@ -233,6 +293,7 @@ class DeskLink:
                     request_state()
                 elif ty == 0x06:
                     self._set(True, pairs_from_state(payload))
+                    self._set_fx(fx_from_state(payload))
                     if time.monotonic() - self._duck_set > 0.5:     # else it may predate our own change
                         self._set_duck(ducker_from_state(payload))
                 elif ty == 0x09 and len(payload) >= 3:
