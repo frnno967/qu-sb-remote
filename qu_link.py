@@ -29,6 +29,8 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
                               3 is also play/pause. We get no reply; watch the counters
     F7 46 46 <cmd> 00 <value LE32>
                               playback: PLAY_CMD, SELECT_CMD (track index), SEEK_CMD (samples), LOAD_CMD
+    7F 04 <1B|19> <count> <first LE16>
+                              stereo (1B) or multitrack (19) track names: answered with 7F 22 or 7F 20 (_on_list)
     F7 15 15 23 00 <track> <source> 00 00
                               source of USB output / multitrack track 0-31 (ids: qu_protocol.TRACK_SOURCES)
     F7 15 15 27 00 <0|1> 00 00 00
@@ -297,6 +299,8 @@ REC_CMD = {'st': 0x1B, 'mt': 0x13}
 PLAY_CMD, SELECT_CMD, SEEK_CMD = {'st': 0x19, 'mt': 0x13}, {'st': 0x15, 'mt': 0x11}, {'st': 0x1A, 'mt': 0x14}
 LOAD_CMD = 0x17         # 1: load the stereo player (needed once after a drive is plugged in)
 PLAY_TOGGLE, PLAY_STOP = 3, 2
+LIST_ID, LIST_REPLY = {'st': 0x1B, 'mt': 0x19}, {0x22: 'st', 0x20: 'mt'}     # track names
+LIST_MAX = 100          # names per request, as Qu-Pad asks
 TRACKS_AT, TRACKS = 21657, 18       # state dump: source of each multitrack track (ids: qu_protocol.TRACK_SOURCES)
 DIRECT_AT = 21721                   # ... and whether channels record Insert Sends (0) or Direct Outs (1)
 REC_ARM, REC_START, REC_STOP = 4, 3, 2
@@ -322,10 +326,11 @@ class DeskLink:
     on_fx() whenever `fx` does, on_drive() whenever `drive` does.
     """
 
-    def __init__(self, on_change=lambda: None, on_duck=lambda: None, on_fx=lambda: None, on_drive=lambda: None):
+    def __init__(self, on_change=lambda: None, on_duck=lambda: None, on_fx=lambda: None, on_drive=lambda: None, on_names=lambda: None):
         self.on_change = on_change
         self.on_duck = on_duck
         self.on_fx = on_fx
+        self.on_names = on_names
         self.on_drive = on_drive
         self.drive = {'on': False}      # Qu-Drive: see _show_drive
         self._drive_want = False        # someone has opened the Qu-Drive panel
@@ -336,6 +341,9 @@ class DeskLink:
         self._drive_seen = 0
         self._tracks = []               # source ids of the multitrack tracks
         self._direct = False
+        self.names = {'st': {}, 'mt': {}}       # track index -> file name on the USB drive
+        self._names_new = {'st': {}, 'mt': {}}  # a list still coming in
+        self._names_due = 0             # when to ask for them (again)
         self._tracks_set = -9           # when we last changed one of these
         self._play_kind = ''            # player that _play_task is about
         self._rec_kind = ''             # recorder that _rec_phase is about
@@ -464,9 +472,39 @@ class DeskLink:
                         'num': r[k + '_num'], 'len': r[k + '_len'] / DRIVE_RATE // 0.1 / 10,
                         'pos': r[k + '_pos'] // DRIVE_RATE, 'playing': self._moving(k + '_pos'), 'wait': wait == k}
         d['error'] = self._drive_error
+        idle = lambda x: x['on'] and x['st']['phase'] == x['mt']['phase'] == 'idle'
+        if idle(d) and not idle(self.drive): self._names_due = time.monotonic() + 1      # connected, or a new recording
         if d != self.drive:
             self.drive = d
             self.on_drive()
+
+    def _ask_names(self):
+        """Read the drive's track lists now and then while nothing is recorded or played."""
+        d = self.drive
+        if not d['on'] or d['busy'] or d['st']['phase'] != 'idle' or d['mt']['phase'] != 'idle': return
+        if time.monotonic() < self._names_due: return
+        self._names_due = time.monotonic() + 10         # a drive may have been changed
+        for kind in LIST_ID: self._ask_list(kind, 0)
+
+    def _ask_list(self, kind, first):
+        self._writer.write(msg(0x04, struct.pack('<BBH', LIST_ID[kind], LIST_MAX, first)))
+
+    def _on_list(self, kind, payload):
+        """Track names: 01 00 = answer to a request, 00 00 = one new track; then index and 14-byte name each."""
+        got = {}
+        for at in range(2, len(payload) - 15, 16):
+            name = payload[at + 2:at + 16].split(b'\0')[0].decode('latin-1')
+            got[payload[at] | payload[at + 1] << 8] = ''.join(c for c in name if c.isprintable())
+        if payload[:1] != b'\x01':
+            names = {**self.names[kind], **got}
+        else:
+            if 0 in got: self._names_new[kind] = {}
+            self._names_new[kind].update(got)
+            if len(got) >= LIST_MAX: return self._ask_list(kind, max(got) + 1)      # there may be more
+            names, self._names_new[kind] = self._names_new[kind], {}
+        if names != self.names[kind]:
+            self.names = {**self.names, kind: names}
+            self.on_names()
 
     def record(self, kind, on):
         """Start or stop a stereo ('st') or multitrack ('mt') recording on the USB drive.
@@ -607,6 +645,7 @@ class DeskLink:
         if self._play_task: self._play_task.cancel(); self._play_task = None
         self._rec_phase = ''
         self._drive_raw, self._drive_moved, self._drive_seen = {}, {}, 0
+        self.names, self._names_new = {'st': {}, 'mt': {}}, {'st': {}, 'mt': {}}
         self._drive_asked = self._drive_ok = False
         self._show_drive()
 
@@ -670,7 +709,9 @@ class DeskLink:
                 if tick % STATE_EVERY == 0: request_state()     # also proves the link is alive
                 if mixer_udp:
                     udp.sendto(b'\x7f\x25\x00\x00', (peer, mixer_udp))
-                if self._drive_ok: self._show_drive()           # notices when the counters stop
+                if self._drive_ok:
+                    self._show_drive()                          # notices when the counters stop
+                    self._ask_names()
                 await asyncio.sleep(1)
 
         def request_state():
@@ -712,6 +753,8 @@ class DeskLink:
                         self._set_fx(fx_from_state(payload))
                     if time.monotonic() - self._duck_set > 0.5:     # else it may predate our own change
                         self._set_duck(ducker_from_state(payload))
+                elif ty in LIST_REPLY and len(payload) >= 2:
+                    self._on_list(LIST_REPLY[ty], payload)
                 elif ty == 0x09 and len(payload) >= 3:
                     first_in = payload[1] & ~1
                     self._set(True, (self.pairs | {first_in}) if payload[2] else (self.pairs - {first_in}))

@@ -291,7 +291,7 @@ Captured from Qu-Pad while recording and playing back on a real drive. Recording
 - **The old, very slow stick** dropped out during a test, 1-2 s after stereo `5` (next) was sent; the mixer then no longer saw it. Cause not proven. Selecting by index does the same job, so `5` isn't needed.
 - **A faster drive** recorded 18 tracks without errors and saved within 3 s. The first multitrack recording on an empty drive works.
 - **"Unsupported File" (solved as far as we can tell):** a drive that hadn't been formatted for the mixer recorded stereo files that Qu-Pad then refused (length 0); its multitrack files were fine. On a freshly formatted stick, stereo recordings from the app and from Qu-Pad both load with the right length, also right after a multitrack recording. That first drive itself hasn't been formatted and retried.
-- **Track lists:** request `7F 04 02 00 07 00`. At Qu-Pad's login the answer was `7F 0B`, then `7F 20` (multitrack), `7F 22` (stereo), `7F 21`: 2 bytes (01 00 = whole list, 00 00 = one new track), then 16 bytes per track: index LE16 and a 14-byte name. Our own request gets only `7F 0B 00 00 ..`, even with Qu-Pad's order of requests and its user login; not understood yet. Without names, tracks can still be chosen by index.
+- **Track lists (names, in the app since 2026-12-21):** request `7F 04 04 00 <1B stereo, 19 multitrack> <how many> <first index LE16>`; Qu-Pad asks for 100 from 0. No identify needed. Answer `7F 22` (stereo) or `7F 20` (multitrack): 01 00, then 16 bytes per track (index LE16, 14-byte name); just 01 00 when there are none. With 00 00 instead, it's one new track, as seen by Qu-Pad. `1A` answers `7F 21` (always empty so far). The earlier attempts failed because `07`, sent just before, only returns the short `7F 0B`. The app (`_ask_names`) reads the lists when the panel connects, after a recording, and every 10 s while nothing is recorded or played. Tested on the desk: choosing by name loaded the right tracks, and a new recording appeared by name. Lists over 100 were only tested in code.
 - Desk tests: multitrack recorded from our script (`QU-MT002`) and from the browser panel (`QU-MT003`), tracks and levels as on Qu-Pad, state dump unchanged each time.
 - Not tested on the desk: recording with no drive or a full one, and following a recording started from Qu-Pad. Both work or fail cleanly on simulated mixers.
 - The ducker, FX and tap commands work without any of this.
@@ -329,7 +329,7 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 
 ## Next steps
 The ducker, FX presets and settings, tap tempo and Qu-Drive recording and playback are all in the app and tested on the desk.
-1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows; find out why the mixer doesn't send us the track names.
+1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows.
 2. **Possible features:** USB outputs 19-32 (same command as the track sources); scene names and storing (not investigated).
 3. **Small open points:** does MMC reach a DAW over USB; the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
 

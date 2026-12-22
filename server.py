@@ -153,7 +153,7 @@ def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
-            'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
+            'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'driveNames': desk.names, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
             'proc': {'params': PROC + DUCK_PARAMS + FX_CONTROLS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS, 'rtaCh': rta['ch']}
 
@@ -352,7 +352,8 @@ def start_scan():
 links = set(config.get('links', []))   # app-only links, used when the desk link can't be reached
 desk = DeskLink(lambda: broadcast({'t': 'links', **links_msg()}), lambda: broadcast(duck_msg()),
                 lambda: broadcast({'t': 'fx', 'v': desk.fx}),
-                lambda: broadcast({'t': 'drive', 'v': desk.drive}))
+                lambda: broadcast({'t': 'drive', 'v': desk.drive}),
+                lambda: broadcast({'t': 'names', 'v': desk.names}))
 mixer.on('update', lambda u: broadcast({'t': 'upd', **u}))
 mixer.on('ds', lambda d: broadcast({'t': 'ds', **d}))
 

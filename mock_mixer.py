@@ -430,6 +430,11 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                 elif ty == 0x04 and payload == b'\x00\x01':          # identify
                     writer.write(link_msg(0x01, bytes([5, 1, 0x5F, 1]) + bytes(8)))
                     counters = counters or asyncio.ensure_future(send_counters(('127.0.0.1', client_udp)))
+                elif ty == 0x04 and payload[:1] in (b'\x19', b'\x1b') and len(payload) == 4:      # track names
+                    kind, reply = ('mt', 0x20) if payload[0] == 0x19 else ('st', 0x22)
+                    first = int.from_bytes(payload[2:], 'little')
+                    names = [(i, b'QU-MT%03d' % (i + 1) if kind == 'mt' else b'QU-ST%03d.WAV' % (i + 1)) for i in range(len(player[kind]['files']))]
+                    writer.write(link_msg(reply, b'\x01\x00' + b''.join(struct.pack('<H14s', i, n) for i, n in names[first:first + payload[1]])))
                 elif ty == 0x04 and payload[:1] == b'\x02':
                     writer.write(link_msg(0x06, state_dump()))
                 elif ty == 0x09 and len(payload) >= 3:
