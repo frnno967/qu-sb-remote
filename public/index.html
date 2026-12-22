@@ -205,6 +205,8 @@
   .geq .gl { font-size: 9px; color: var(--dim); }
   .geq .gvv { font-size: 9px; font-variant-numeric: tabular-nums; height: 11px; }
   .msin { width: 80px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  .dksrc { background: var(--bg); color: var(--text, inherit); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  .dkhint { color: var(--dim); font-size: 12px; padding: 4px 2px; }
   @media (max-width: 700px) { :root { --strip-w: 64px; } .fader .cap { width: 38px; } header { gap: 6px; } .field input { width: 110px; } }
 </style>
 </head>
@@ -330,6 +332,7 @@ const LAYERS = [
 // ---------- state ----------
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
+let duck = {};      // ch -> ducker settings; empty when the Qu-Pad-port connection isn't up
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
 let RTA_FREQS = [], rtaData = null, rtaSink = null;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
 let meterUi = {};   // ch -> [fn(l, r, pre)]
@@ -348,7 +351,7 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function onMsg(m) {
   if (m.t === 'hello') {
-    CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app';
+    CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
     if (m.proc) PROC = m.proc;
     if (m.rtaFreqs) RTA_FREQS = m.rtaFreqs;
     if (procCh != null) renderProc();
@@ -375,6 +378,14 @@ function onMsg(m) {
     const key = `ds:${m.id}:${m.vx}`;
     if (!touched.has(key)) refresh(key);
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
+  } else if (m.t === 'duck') {
+    const had = !!duck[procCh], old = duck; duck = m.v;
+    for (const ch in duck) for (const id in duck[ch]) {
+      const key = `${ch}:dk:${id}`;
+      if (touched.has(key) && old[ch]) duck[ch][id] = old[ch][id];     // being dragged here
+      else if ((old[ch] || {})[id] !== duck[ch][id]) (pui[key] || []).forEach(fn => fn());
+    }
+    if (procCh != null && had !== !!duck[procCh]) renderProc();
   } else if (m.t === 'm') {
     const v = m.v;
     for (let i = 0; i < CH.length; i++) { const f = meterUi[CH[i].ch]; if (f) for (const fn of f) fn(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
@@ -762,11 +773,11 @@ const pui = {};                       // key -> [redraw fn] for the open process
 let procCh = null, procTab = null;
 const GEQ_ID = 0x70;
 const pdef = (sec, name, band) => PROC.params.find(d => d.sec === sec && d.name === name && (band == null || d.band === band));
-const procSections = (c) => PROC.sections.filter(x => x.kinds.includes(c.kind));
+const procSections = (c) => PROC.sections.filter(x => x.kinds.includes(c.kind) && (x.id !== 'duck' || duck[c.ch]));
 const canWrite = (d) => !!d && (PROC.unlocked || d.verified);
-const praw = (ch, d, vx) => d.id === GEQ_ID ? (state[ch].geq || {})[vx] ?? 64 : (state[ch].p || {})[d.id] ?? 0;
-const pk = (ch, d, vx) => d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}`;
-function sectionOn(ch, sec) { const d = pdef(sec, 'In'); return !!d && praw(ch, d) === 1; }
+const praw = (ch, d, vx) => d.sec === 'duck' ? (duck[ch] || {})[d.id] ?? 0 : d.id === GEQ_ID ? (state[ch].geq || {})[vx] ?? 64 : (state[ch].p || {})[d.id] ?? 0;
+const pk = (ch, d, vx) => d.sec === 'duck' ? `${ch}:dk:${d.id}` : d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}`;
+function sectionOn(ch, sec) { const d = pdef(sec, 'In'); return !!d && praw(ch, d) === 1 && (sec !== 'duck' || praw(ch, pdef(sec, 'Slot')) === 1); }
 function preg(key, fn) { (pui[key] = pui[key] || []).push(fn); }
 
 // 'steps' scale (PEQ width): raw <-> index into d.steps on a grid of d.grid steps, starting d.first steps up
@@ -780,7 +791,7 @@ function pval(d, v) {
     case 'steps': return d.steps[stepIdx(d, v)] ?? Infinity;   // null = infinity (compressor ratio)
     case 'lin': return d.min + v * (d.max - d.min) / (d.top || 127);
     case 'bip': return Math.max(-d.max, Math.min(d.max, (v - 64) * d.max / 63));
-    case 'log': return d.min * Math.pow(d.max / d.min, v / 127);
+    case 'log': return d.min * Math.pow(d.max / d.min, v / (d.top || 127));
   }
   return v;
 }
@@ -789,7 +800,7 @@ function pinv(d, x) {
   switch (d.scale) {
     case 'lin': return (x - d.min) * (d.top || 127) / (d.max - d.min);
     case 'bip': return 64 + x * 63 / d.max;
-    case 'log': return 127 * Math.log(x / d.min) / Math.log(d.max / d.min);
+    case 'log': return (d.top || 127) * Math.log(x / d.min) / Math.log(d.max / d.min);
     case 'steps': { const L = (w) => Math.log(w ?? 1e6); let b = 0; d.steps.forEach((w, i) => { if (Math.abs(L(w) - Math.log(x)) < Math.abs(L(d.steps[b]) - Math.log(x))) b = i; }); return stepRaw(d, b); }
   }
   return x;
@@ -810,6 +821,14 @@ function pfmt(d, v) {
 function psend(ch, d, v, vx) {
   if (!canWrite(d)) return;
   v = Math.max(0, Math.min(d.top || 127, Math.round(v)));
+  if (d.sec === 'duck') {
+    if (!duck[ch]) return;
+    duck[ch][d.id] = v;
+    const key = pk(ch, d);
+    (pui[key] || []).forEach(fn => fn());
+    throttled(key, () => send({ t: 'duck', ch, id: d.id, v }));
+    return;
+  }
   for (const c of [ch, copyTo(ch)]) {
     if (c == null) continue;
     if (d.id === GEQ_ID) (state[c].geq = state[c].geq || {})[vx] = v; else state[c].p[d.id] = v;
@@ -954,7 +973,7 @@ function renderProc() {
     tabs.appendChild(t);
   }
   const body = $('#procBody'); body.innerHTML = '';
-  ({ hpf: secHpf, gate: secGate, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
+  ({ hpf: secHpf, gate: secGate, duck: secDuck, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
 }
 
 // --- generic controls ---
@@ -1200,6 +1219,28 @@ function secGate(c, body) {
   const ch = c.ch, k = (n) => pknob(ch, pdef('gate', n));
   body.appendChild(el('div', 'prow')).append(gateGraph(c), group('Gate', ptoggle(ch, pdef('gate', 'In'))));
   body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
+}
+// The ducker shares the channel's insert slot: it only works while the slot is set to Ducker.
+function secDuck(c, body) {
+  const ch = c.ch, d = (n) => pdef('duck', n);
+  const k = (n) => { const x = d(n); return pknob(ch, x, n, { step: x.top / 160, wheel: x.top / 127 }); };
+  const hint = el('div', 'dkhint', 'The ducker is on but has no effect until the slot is set to Ducker.');
+  const drawHint = () => { hint.style.visibility = praw(ch, d('In')) === 1 && praw(ch, d('Slot')) !== 1 ? '' : 'hidden'; };
+  const src = el('select', 'dksrc'); src.title = 'The signal that triggers the ducking';
+  const drawSrc = () => {
+    const v = praw(ch, d('Source'));
+    if (![...src.options].some(o => +o.value === v)) src.add(new Option('Source ' + v, v));
+    src.value = v;
+  };
+  for (const [v, name] of d('Source').options) src.add(new Option(name, v));
+  src.onchange = () => psend(ch, d('Source'), +src.value);
+  drawSrc(); preg(pk(ch, d('Source')), drawSrc);
+  const gang = pseg(ch, d('Trigger')); gang.title = 'Switching to Gang makes the mixer reset the levels and times below to their defaults';
+  body.appendChild(el('div', 'prow')).append(
+    group('Ducker', ptoggle(ch, d('In'), null, drawHint), pseg(ch, d('Slot'), drawHint)),
+    group('Triggered by', src, gang));
+  body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
+  body.append(hint);
 }
 function secPeq(c, body) {
   const ch = c.ch;
