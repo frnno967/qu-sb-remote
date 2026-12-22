@@ -215,6 +215,10 @@ def on_client_message(m):
         desk.set_duck(ch - 0x20, m.get('id'), int(m.get('v', -1)))
     elif t == 'fx':
         desk.recall_fx(int(m.get('n', -1)), int(m.get('v', -1)))
+    elif t == 'tap':
+        desk.set_tap(int(m.get('n', -1)), m.get('side'), float(m.get('ms', 0)))
+    elif t == 'taplink':
+        desk.set_tap_link(int(m.get('n', -1)), bool(m.get('on')))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app

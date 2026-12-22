@@ -19,6 +19,8 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
                               channel's Ducker/Insert switch: 0 insert FX, 1 ducker
     F7 11 11 09 00 <fx unit> 00 <preset LE16>
                               recall a factory preset (index in FX_PRESETS) into FX unit 0-3
+    F7 1A 1A 06 00 <fx unit> <param> <value LE16>
+                              set one parameter of the effect in an FX unit
   UDP: the client sends 7F 25 00 00 to the mixer's UDP port every second, or the mixer closes the
   TCP connection after about 6 s. The mixer streams meters to the client's UDP port; we ignore them.
 
@@ -27,6 +29,7 @@ Command line (for testing):
   qu_link.py [--ip IP] --set 7 on|off   link/unlink the pair starting at input 7
 """
 import asyncio
+import math
 import socket
 import struct
 import time
@@ -96,6 +99,22 @@ FX_TYPES = {0: 'None', 2: 'Reverb: Classic', 3: 'Reverb: Hall', 4: 'Reverb: EMT'
             8: 'Chorus', 9: 'ADT Doubler', 10: 'Delay', 12: 'Symphonic Chorus', 14: 'Gated Verb', 16: 'Phaser'}
 FX_UNITS = 4
 FX_AT, FX_REC = 11574, 74       # state dump: preset name (20 bytes) of FX unit 1, distance to the next unit's
+FX_PARAMS = 20                  # the effect's parameters (LE16 each) follow the name
+
+# 2-tap delay: parameter numbers. With link on, Qu-Pad hides the right time and shows only the left.
+FX_DELAY = 10
+TAP = {'l': 5, 'r': 7}
+TAP_LINK, LINK_ON, LINK_OFF = 6, 0x8010, 0x8000
+TAP_MIN, TAP_MAX = 5, 1360      # ms, from A&H's MIDI document; 234-1166 ms was checked against Qu-Pad
+
+
+def time_word(ms):
+    """Milliseconds -> the mixer's 16-bit log time value (same scale as the ducker's times)."""
+    return round(17876.6 + 5957.07 * math.log10(ms))
+
+
+def word_time(word):
+    return 10 ** ((word - 17876.6) / 5957.07)
 
 
 def msg(ty, payload=b''):
@@ -136,14 +155,18 @@ def ducker_from_state(state):
 
 
 def fx_from_state(state):
-    """[{name, type}] for each FX unit from a 7F 06 state dump; empty if it doesn't look like FX data."""
+    """[{name, type}] for each FX unit (delays also have l, r in ms and link) from a 7F 06 state dump; empty if it doesn't look like FX data."""
     out = []
     for n in range(FX_UNITS):
         at = FX_AT + n * FX_REC
         name = bytes(state[at:at + 20]).split(b'\0')[0]
-        if len(state) < at + 20 or not name or not all(32 <= c < 127 for c in name):
+        if len(state) < at + FX_REC - 2 or not name or not all(32 <= c < 127 for c in name):
             return []
-        out.append({'name': name.decode('ascii'), 'type': state[at - 1]})
+        fx = {'name': name.decode('ascii'), 'type': state[at - 1]}
+        if fx['type'] == FX_DELAY:
+            param = lambda i: struct.unpack_from('<H', state, at + FX_PARAMS + 2 * i)[0]
+            fx.update({side: round(word_time(param(i))) for side, i in TAP.items()}, link=param(TAP_LINK) != LINK_OFF)
+        out.append(fx)
     return out
 
 
@@ -165,6 +188,7 @@ class DeskLink:
         self.duck = {}          # input (zero-based) -> {setting id: value}; empty = not available
         self.fx = []            # per FX unit {name, type}; empty = not available
         self._duck_set = 0      # when we last changed a ducker setting
+        self._fx_set = 0        # ... or a delay time
         self._refresh = lambda delay: None
         self._task = None
         self._writer = None
@@ -208,6 +232,26 @@ class DeskLink:
         self._writer.write(struct.pack('<BBBBBBBH', 0xF7, 0x11, 0x11, 0x09, 0, unit, 0, preset))
         self._refresh(0.4)
         return True
+
+    def _set_fx_param(self, unit, param, word, **shown):
+        if not (self.connected and self._writer) or not 0 <= unit < len(self.fx) or self.fx[unit]['type'] != FX_DELAY:
+            return False
+        self._writer.write(struct.pack('<BBBBBBBH', 0xF7, 0x1A, 0x1A, 0x06, 0, unit, param, word))
+        self._fx_set = time.monotonic()
+        self.fx[unit].update(shown)
+        self.on_fx()
+        self._refresh(0.6)
+        return True
+
+    def set_tap(self, unit, side, ms):
+        """Set the left ('l') or right ('r') time of a delay. False if that FX unit isn't a delay."""
+        if side not in TAP or not math.isfinite(ms):
+            return False
+        ms = max(TAP_MIN, min(TAP_MAX, ms))
+        return self._set_fx_param(unit, TAP[side], time_word(ms), **{side: round(ms)})
+
+    def set_tap_link(self, unit, on):
+        return self._set_fx_param(unit, TAP_LINK, LINK_ON if on else LINK_OFF, link=bool(on))
 
     def _set_fx(self, fx):
         if fx != self.fx:
@@ -293,7 +337,8 @@ class DeskLink:
                     request_state()
                 elif ty == 0x06:
                     self._set(True, pairs_from_state(payload))
-                    self._set_fx(fx_from_state(payload))
+                    if time.monotonic() - self._fx_set > 0.5:
+                        self._set_fx(fx_from_state(payload))
                     if time.monotonic() - self._duck_set > 0.5:     # else it may predate our own change
                         self._set_duck(ducker_from_state(payload))
                 elif ty == 0x09 and len(payload) >= 3:

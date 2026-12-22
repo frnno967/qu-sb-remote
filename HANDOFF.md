@@ -172,7 +172,7 @@ Click any dB / Hz / ms readout to type a value: fader & send levels (`.db`), gai
 Each input's gain box has a small button cycling **Local → dSNAKE → USB** (NRPN 0x57 preamp source, 0x12 USB source, both VX 00; added to WRITABLE_PARAMS). The gain control already follows these. **Verified on the desk** (Input 3 preamp-source and USB-source toggles round-trip). dSNAKE pad (0x59) not surfaced (no stage box on this desk to test).
 
 ## FX tap tempo — blocked on the FX-type map (not shipped)
-> See "FX presets: mapped and in the app" first: the effect type is now known, so a delay can be recognised.
+> **Superseded** by "FX tap tempo: mapped and in the app".
 
 Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit coarse/fine per VX 0–23), and **0x47 = FX type** (values 21/11/53/48 on the 4 units). The doc's "delay tap = VX 05 (L), 07 (R), link = 06" only applies **when the FX is a delay**; for a reverb those VX are other params, so a blind TAP would corrupt it. We have NOT mapped which 0x47 values are delays, so tap tempo is unsafe to ship. The conversion is known: FX time is logarithmic, 14-bit = round(8753 + 2030·log2(ms/100)), clamped 0–16383 (5 ms→0, 100 ms→8753, 1.36 s→16383); send 0x49 (LSB=val&0x7F) then 0x48 (MSB=val>>7) at VX 05 (and 07). **Still blocked (2026-12-21):** we can't reliably tell which FX are delays, because the firmware→name map is wrong (see the FX preset revert). Worse, a desk read of FX1 (`0x47`=21, "SMR Verb" — a reverb) showed its 0x48/0x49 array has **no VX 06/07 at all** and VX 05 = 17.5 ms, so the doc's "VX 05 = Left tap, 07 = Right tap, 06 = link" does **not** hold for that preset — the tap VX is engine-dependent. To ship tap tempo: on a known delay FX, read the whole 0x48/0x49 array, match each VX's ms to what Qu-Pad shows for Delay Left/Right, and identify the tap VX empirically (and whether the engine even exposes a Right tap). The 228014-table approach to "which FX is a delay" is unreliable — determine the engine from Qu-Pad or the Qu-Pad protocol.
 
@@ -235,7 +235,16 @@ The FX/Ducker switch is `F7 47 47 06 00 <input> 00 <0 FX, 1 Ducker> 00`. Only ch
 - **In the app:** a preset menu on each FX return strip. It asks before loading, since a recall replaces the unit's settings. User library presets aren't listed.
 - **Write test on the desk passed:** `DeskLink.recall_fx` loaded Delay Vocal into FX4, then ADT Classic again; settings matched the stock presets, nothing outside FX4 changed, and the final state was identical. **Not yet tested:** using the menu in the browser against the real desk.
 - **FX1 on this desk is an edited EMT 250** (one parameter differs from the preset): recalling the preset loses that.
-- **Tap tempo is unblocked on one point:** type 10 (`0x47` = 53) is the 2-tap delay. The tap parameters still need checking against Qu-Pad.
+
+## FX tap tempo: mapped and in the app (2026-12-21)
+Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; the app refuses it for any other type.
+- **Set one FX parameter** (TCP 51326): `F7 1A 1A 06 00 <FX unit 0-3> <param> <value LE16>`. In the state dump, parameter i is at name + 20 + 2 * i.
+- **Delay parameters:** 4 Scatter, 5 left time, 6 Link, 7 right time. Switches are 0x8000 off, 0x8010 on.
+- **Times:** v = 17876.6 + 5957.07 * log10(ms), the same scale as the ducker. Every time on 35 Qu-Pad screenshots matched (234 ms to 1.17 s). The 5-1360 ms limits come from A&H's MIDI document and weren't checked.
+- **Qu-Pad** sends the gap since the previous tap, without averaging. With Link on it hides the right time; the stored right value is left alone.
+- **In the app:** TAP L / TAP R / L=R on the FX return strip when a delay is loaded. The browser averages up to the last 5 taps, and starts again after a pause of 1.5 s or a clear tempo change.
+- **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
+- The same command should set any other FX parameter; their labels and scales aren't mapped.
 
 ## Candidate feature — auto-PAFL RTA for any channel's EQ (not started)
 Extend the RTA overlay (above) to **every** channel's EQ screen, not just Main LR, by having the app **PAFL (solo) the channel while its EQ screen is open** so the Qu's single RTA analyses it — the X32-like "open EQ → see this channel's spectrum" behaviour. The decode and drawing already exist (`eqGraph`'s `rtaBars`/`rtaSink`); this is mostly wiring the solo.
@@ -274,7 +283,7 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 1. **Qu-Pad protocol (TCP 51326) reverse-engineering — the main remaining frontier.** Everything left that MIDI can't reach lives here. Capture Qu-Pad over USB on the Mac (`rvictl`/`tcpdump` on `rvi0`, as for the desk link) and diff the `7F 06` state dump before/after one change. In priority order:
    1. **Ducker** (not in MIDI). Done, see "Ducker: mapped and in the app"; left to do is a click-through on the real desk.
    2. **FX preset names:** done, see "FX presets: mapped and in the app"; left to do is using the menu in the browser on the real desk.
-   3. **FX parameter editing** (`0x48/0x49` labels per engine), then **FX tap tempo** (tap VX is engine-dependent; needs a known delay FX).
+   3. **FX parameter editing:** the set command is known (see "FX tap tempo"); labels and scales per effect type still need mapping. Tap tempo is done.
 2. **Small desk checks still open:**
    - **MMC transport vs QuDrive:** plug a USB drive in, hit Record in the app, see whether QuDrive records (else relabel the bar DAW-only).
    - **Output delay 0–170 ms:** not yet desk-checked on an output bus.

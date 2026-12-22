@@ -7,7 +7,7 @@ import time
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
-from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC
+from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
@@ -279,12 +279,17 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     duck_defaults = {24: 0x7E98, 26: 0x8963, 28: 0x7B60, 30: 0x5C00, 32: 0x9400}   # record offset -> value
     duck = [{**duck_defaults, 34: 0, 35: 0, 36: 0, 38: 0} for _ in range(INPUTS)]
     fx = [23, 32, 20, 2]                       # preset in each FX unit: EMT 250, Hall 480, Delay Vocal, ADT Classic
+    delay_defaults = {5: time_word(234), 6: 0x8000, 7: time_word(351)}      # only used by delays
+    fx_params = [dict(delay_defaults) for _ in fx]
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
     def set_f7(m):
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')
-            if n < 4 and preset < len(FX_PRESETS): fx[n] = preset
+            if n < 4 and preset < len(FX_PRESETS): fx[n] = preset; fx_params[n] = dict(delay_defaults)
+            return
+        if m[1] == 0x1A:                       # one FX parameter
+            if m[5] < 4 and m[6] < 24: fx_params[m[5]][m[6]] = int.from_bytes(m[7:9], 'little')
             return
         off, inp = duck_offsets.get((m[1], m[3])), m[5]
         if off is None or inp >= INPUTS: return
@@ -298,6 +303,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             at = FX_AT + n * FX_REC
             d[at - 1] = kind
             d[at:at + len(name)] = name.encode()
+            if kind == FX_DELAY:
+                for i, v in fx_params[n].items(): d[at + FX_PARAMS + 2 * i:at + FX_PARAMS + 2 * i + 2] = v.to_bytes(2, 'little')
         for i in range(INPUTS):
             for off, v in duck[i].items():
                 d[REC * (i + 1) + off:REC * (i + 1) + off + (2 if off in duck_defaults else 1)] = v.to_bytes(2 if off in duck_defaults else 1, 'little')

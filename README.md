@@ -89,6 +89,8 @@ Press **PROC** on a strip to open its processing: HPF, gate, ducker (inputs), PE
 
 **FX presets:** each FX return strip (**Stereo & FX Ret** layer) has a menu showing the preset in that FX unit. Pick another factory preset to load it; the app asks first, because loading replaces the unit's settings. Like the ducker, this uses the connection on Qu-Pad's port. Presets saved in the mixer's user library aren't listed.
 
+**Delay tap tempo:** when a delay is loaded, its FX return strip also has **TAP L** and **TAP R** buttons. Tap in time, at least twice, to set the delay time; the app averages your last few taps. **L=R** uses one time for both sides.
+
 **Ducker:** it shares the channel's insert slot, so it only works while **Slot** is set to **Ducker**. Switching **Trigger** to **Gang** makes the mixer reset the ducker's levels and times to their defaults. The MIDI protocol doesn't include the ducker, so it uses the same second connection as the stereo links; if that isn't available, the Ducker tab is hidden. Changes made in Qu-Pad show up within a few seconds.
 
 A&H doesn't document which MIDI number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) was worked out by changing each setting in Qu-Pad and comparing what Qu-Pad shows with what the mixer reports. Every setting on these screens has been checked that way on a Qu-SB (firmware 1.97). Writing from the app's protocol code was tested on the desk for the PEQ, HPF, gate, compressor and delay (not yet for polarity and the GEQ, nor by clicking the app's screens).

@@ -143,6 +143,13 @@
   .dlg-foot { display: flex; gap: 8px; align-items: center; padding: 14px 16px; border-top: 1px solid var(--line); margin-top: 12px; flex-wrap: wrap; }
   .procbtn { width: 100%; padding: 3px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9.5px; font-weight: 700; letter-spacing: .04em; cursor: pointer; }
   .fxpreset { width: 100%; padding: 2px 3px; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 9.5px; cursor: pointer; }
+  .taprow { display: flex; flex-wrap: wrap; gap: 3px; width: 100%; }
+  .tapbtn { flex: 1; min-width: 0; padding: 5px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 9px; cursor: pointer; touch-action: manipulation; }
+  .tapbtn[hidden] { display: none; }
+  .tapbtn:active { background: var(--accent); color: #001424; }
+  .tapbtn b, .tapbtn span { display: block; white-space: nowrap; } .tapbtn span { opacity: .75; }
+  .taplink { width: 100%; padding: 2px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9px; font-weight: 700; cursor: pointer; }
+  .taplink.on { background: var(--accent); border-color: var(--accent); color: #001424; }
   .procbtn:hover { color: var(--text); border-color: var(--dim); }
   .route { display: flex; gap: 3px; width: 100%; }
   .rtog { flex: 1; min-width: 0; padding: 4px 0; border-radius: 5px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); font-size: 9px; font-weight: 700; letter-spacing: .02em; cursor: pointer; }
@@ -382,8 +389,8 @@ function onMsg(m) {
     if (!touched.has(key)) refresh(key);
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
   } else if (m.t === 'fx') {
-    const had = fx.length; fx = m.v;
-    if (had !== fx.length) scheduleRender(); else fx.forEach((_, n) => refresh('fx:' + n));
+    const was = fx.map(f => f.type).join(); fx = m.v;
+    if (was !== fx.map(f => f.type).join()) scheduleRender(); else fx.forEach((_, n) => refresh('fx:' + n));
   } else if (m.t === 'duck') {
     const had = !!duck[procCh], old = duck; duck = m.v;
     for (const ch in duck) for (const id in duck[ch]) {
@@ -613,6 +620,7 @@ function strip(c, viaBus, isMaster) {
       if (confirm(`Load "${FX_PRESETS[v][0]}" into FX ${fxn + 1}? This replaces its current settings.`)) send({ t: 'fx', n: fxn, v });
     };
     el.appendChild(sel);
+    if (fx[fxn].type === 10) el.appendChild(tapRow(fxn));
   }
 
   // DCA / mute-group master: open the channel-assignment panel
@@ -789,6 +797,42 @@ function strip(c, viaBus, isMaster) {
 
   el.append(f, db);
   return el;
+}
+
+// ---------- delay tap tempo ----------
+// Tap in time: the delay is set to the average gap of the last few taps. A pause, or a clearly different
+// tempo, starts again. Times come from the browser's own clock, so network lag doesn't matter.
+const taps = {};      // 'n:side' -> times of the current run of taps
+function tap(n, side, at) {
+  const key = n + ':' + side, run = taps[key] || [], gap = at - run[run.length - 1];
+  const avg = run.length > 1 ? (run[run.length - 1] - run[0]) / (run.length - 1) : gap;
+  if (!run.length || gap > 1500) { taps[key] = [at]; return; }
+  taps[key] = Math.abs(gap - avg) > avg * 0.2 ? [run[run.length - 1], at] : [...run, at].slice(-5);
+  const r = taps[key];
+  send({ t: 'tap', n, side, ms: (r[r.length - 1] - r[0]) / (r.length - 1) });
+}
+function tapRow(n) {
+  const row = document.createElement('div'); row.className = 'taprow';
+  const btn = (side) => {
+    const b = document.createElement('button'); b.className = 'tapbtn'; b.innerHTML = '<b></b><span></span>';
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); tap(n, side, e.timeStamp); });
+    b.addEventListener('keydown', (e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); tap(n, side, e.timeStamp); } });
+    row.appendChild(b); return b;
+  };
+  const L = btn('l'), R = btn('r');
+  const lk = document.createElement('button'); lk.className = 'taplink'; lk.textContent = 'L=R';
+  lk.onclick = () => send({ t: 'taplink', n, on: !fx[n].link });
+  row.appendChild(lk);
+  const draw = () => {
+    const f = fx[n]; if (!f || f.type !== 10) return;
+    L.firstChild.textContent = f.link ? 'TAP' : 'TAP L'; L.lastChild.textContent = f.l + ' ms';
+    R.firstChild.textContent = 'TAP R'; R.lastChild.textContent = f.r + ' ms'; R.hidden = f.link;
+    lk.classList.toggle('on', f.link);
+    L.title = R.title = 'Tap in time to set the delay';
+    lk.title = f.link ? 'One time for both sides. Click for separate left and right times.' : 'Separate left and right times. Click to use the left time for both.';
+  };
+  draw(); reg('fx:' + n, draw);
+  return row;
 }
 
 // ---------- processing screens ----------
