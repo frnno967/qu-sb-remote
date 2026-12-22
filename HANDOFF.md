@@ -111,7 +111,7 @@ A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It ear
 **It confirms** the whole processing map above (HPF, Polarity, PEQ, Gate, Comp, Delay, GEQ IDs and ranges) and the meter block layout/encoding. Keep the PDF handy as the source of truth.
 
 **Two corrections it forced:**
-- **Output delay range.** Input delay is 0–85 ms (raw 00–40), but **mix/main/group/matrix delay is 0–170 ms (raw 00–7F)**. Fixed: the delay Time param now carries a `wide` override and `secDelay` widens the range for output kinds. Input/stereo/FX-ret unchanged. Not desk-checked on an output yet.
+- **Output delay range.** Input delay is 0–85 ms (raw 00–40), but **mix/main/group/matrix delay is 0–170 ms (raw 00–7F)**. Fixed: the delay Time param now carries a `wide` override and `secDelay` widens the range for output kinds. Input/stereo/FX-ret unchanged. Checked on Mix 1 and Main LR: raw 7F = 170.0 ms.
 - **PEQ gain range — RESOLVED ±15 (2026-12-21).** The doc says raw 00–7F = −12…+12 dB, but a desk test settled it: Input 3 HM-band gain written to 0x7F read as **+15.0 dB** in Qu-Pad (restored to 0x40 = 0 dB after). So raw 00–7F = **−15…+15 dB**, 0x40 = 0 dB; the doc's ±12 is simplified. The code's ±15 is correct — no change needed.
 - **VX note:** the doc shows processing *value* messages using VX 07 and only the In/Out switches using VX 00. The app sends VX 00 for all and it works on the desk, so the mixer evidently ignores VX for non-indexed params.
 
@@ -133,6 +133,8 @@ Full read-only analysis of `QuSBUpdtV1_97_4574.QUU` (unzipped from the firmware 
 **Confirmed present in the mixer but NOT reachable over MIDI** (so not app-addable without the Qu-Pad protocol): **ducker**, **direct outs** (with follow-fader/mute options) and **inserts**, **signal generator / talkback**, **scene store** and **library/show management**. The DSP chain the firmware implements per channel is HPF, 4-band PEQ, Gate, Compressor, Ducker, Delay (+ GEQ on outputs) — all already in the app except the ducker.
 
 ## MMC transport bar — added (2026-12-21, committed `e9343d2`)
+> **Result (2026-12-21): MMC does not drive Qu-Drive.** With a USB drive in and Qu-Pad's Qu-Drive page open (Record buttons enabled), Record then Stop were sent twice: no timer moved and no recording appeared. The bar is now labelled **DAW**. Still unknown: whether the mixer passes MMC received over the network on to a DAW over USB. Recording from Qu-Pad on the same drive works. Qu-Pad's own commands are in the Qu-Drive section.
+
 Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machine Control**: `F0 7F 7F 06 TC F7`, TC = Stop 01 / Play 02 / FF 04 / Rew 05 / Record 06 / Pause 09 (`MMC_TC` + `QuMixer.send_mmc` in `qu_protocol.py`; server message `{t:'mmc',cmd:'play'|'record'|…}`; buttons flash on press). **Caveat (important):** the firmware drives QuDrive via internal `UTH_CMD_USBREC` commands, and I found **no proof incoming MMC reaches them** — MMC on the Qu is primarily the soft-key/on-screen function that sends transport *out* to a DAW. So this reliably drives a **connected DAW** and *may or may not* drive the internal **QuDrive** recorder. There is **no transport status back over MIDI**, so the buttons are one-way (can't light "recording"). **To settle it:** plug a USB drive into the desk, open the USB screen, hit Record in the app, and see if it records — then confirm the feature or relabel it DAW-only.
 
 ## Still not mapped
@@ -140,7 +142,7 @@ Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machi
 |---|---|---|
 | 0x47 | FX send 0x00–0x03, VX 00 | Effect type (see the FX presets section); presets are recalled over the Qu-Pad protocol |
 | 0x48/0x49 | FX send 0x00–0x03, VX = param (14-bit) | FX parameter array (coarse/fine). Raw values real; param labels in firmware but not tied to an index/name map |
-| 0x56 | stereo outputs 0x64–0x6D, VX 07 (0x25 = centre); also channel 0x04 | balance? Not in the MIDI doc |
+| 0x56 | stereo outputs 0x64–0x6D | **Output Balance** (mapped 2026-12-21 on Mix 5-6): 0 = left, 0x25 = centre, 0x4A = right, like pan. Sent with VX 00 when moved, VX 07 in the sync. Not in the app yet. Channel 0x04 also reports 0x56 = 5; meaning unknown |
 
 **Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
 
@@ -246,6 +248,32 @@ Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; th
 - **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
 - The same command should set any other FX parameter; their labels and scales aren't mapped.
 
+## Qu-Drive (USB recorder): mapped, not in the app yet (2026-12-21)
+Captured from Qu-Pad while recording and playing back on a real drive. Recording is **two steps**: arm, then start.
+
+**Commands** (TCP 51326, 9 bytes): `F7 46 46 <cmd> 00 <value LE32>`
+
+| Cmd | Section | Value |
+|---|---|---|
+| 1B | Stereo recorder | 4 arm, 3 start, 2 stop |
+| 19 | Stereo playback | 3 play (other values not captured) |
+| 15 | Stereo playback | select track, by index from 0 |
+| 1A | Stereo playback | go to position, in samples |
+| 17 | Stereo playback | sent once with 1 when the track list was opened; meaning unknown |
+| 13 | Multitrack | 4 arm, 3 start / play / pause (toggles), 2 stop; 5 had no visible effect |
+| 11 | Multitrack | select track, by index from 0 |
+| 14 | Multitrack | go to position, in samples |
+| 12 | Multitrack | repeat mode: 3 = Repeat Single (0 = Play All). Also byte 21622 of the state dump |
+
+**Replies** (a second client without the identify request didn't get them; whether an identified one does is unknown): `F7 FF 46 <what> 00 <state LE32>`. Seen: 0A = 5 stereo armed, 6 stereo recording, 4 idle; 08 = 8 multitrack armed, 7 multitrack recording, 6 playing, 5 paused, 4 stopped (0A, 08, 09 and 07 are also used for other transitions, not worked out). A finished file is announced as `7F 22` (stereo) or `7F 20` (multitrack) with an index and a name such as `QU-ST001.WAV`.
+
+**Timers:** UDP `7F 27`, about 100 a second. LE32 sample counts at 48 kHz, at these offsets after the 4-byte header: 0 multitrack length, 4 multitrack position, 16 multitrack recording capacity, 20 multitrack recorded, 34 stereo length, 38 stereo position, 57 stereo recorded. Checked against Qu-Pad's screen. The mixer only sends `7F 27`, `28` and `29` to clients that have sent the identify request `7F 04 02 00 00 01` (Qu-Pad's first message after the hello; the reply is `7F 01` with box ID and firmware). Tested read-only from our own connection: the timers then arrive, with no change to the desk's state and no user login. The app doesn't send it yet.
+
+- Stopping the multitrack recording took about 8 s on the test drive; Stop was pressed several times meanwhile. The app should show "stopping" and not resend.
+- **Write test failed (2026-12-21):** from our own identified connection, arm (`F7 46 46 1B 00 04 00 00 00`, byte-identical to Qu-Pad's) got no reply and did nothing; no recording was made and the desk state didn't change. The likely missing step is Qu-Pad's user login, which it sends after the identify request: `7F 04 08 00 01 00 <user> 00 <4-byte code>`, answered by `7F 02`. Not tried: it is a login, so ask the user first. Qu-Pad also sends three `7F 04 24 00 13/14/15` messages before it, of unknown meaning; don't send those blind, they may be settings.
+- The ducker, FX and tap commands work without any of this.
+- With Qu-Pad and one of our connections identified, the mixer closed another of ours as soon as it sent the identify request. The app should send it on one connection only, and cope with being refused.
+
 ## Candidate feature — auto-PAFL RTA for any channel's EQ (not started)
 Extend the RTA overlay (above) to **every** channel's EQ screen, not just Main LR, by having the app **PAFL (solo) the channel while its EQ screen is open** so the Qu's single RTA analyses it — the X32-like "open EQ → see this channel's spectrum" behaviour. The decode and drawing already exist (`eqGraph`'s `rtaBars`/`rtaSink`); this is mostly wiring the solo.
 
@@ -285,9 +313,9 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
    2. **FX preset names:** done, see "FX presets: mapped and in the app"; left to do is using the menu in the browser on the real desk.
    3. **FX parameter editing:** the set command is known (see "FX tap tempo"); labels and scales per effect type still need mapping. Tap tempo is done.
 2. **Small desk checks still open:**
-   - **MMC transport vs QuDrive:** plug a USB drive in, hit Record in the app, see whether QuDrive records (else relabel the bar DAW-only).
-   - **Output delay 0–170 ms:** not yet desk-checked on an output bus.
-   - **`0x56`** on stereo outputs (balance?) — move Mix5-6 balance in Qu-Pad and watch.
+   - **MMC transport vs Qu-Drive:** done, it doesn't control it (see the MMC section). Open: does MMC reach a DAW over USB. Qu-Pad's Qu-Drive commands are captured (see the Qu-Drive section).
+   - **Output delay 0–170 ms:** done (2026-12-21). On Mix 1 and Main LR raw 0x7F shows 170.0 ms in Qu-Pad.
+   - **`0x56`:** done, it is Output Balance (see "Still not mapped").
 3. **Candidate features (designed, not started):** auto-PAFL RTA for any channel's EQ (see its section; opt-in, restores prior PAFL state).
 
 **Safety, as before:**

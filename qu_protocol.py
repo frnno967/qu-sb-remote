@@ -131,8 +131,8 @@ PROC = [
     _p(0x64, 'comp', 'Knee', 'enum', options=['Hard', 'Soft'], verified=True),
     _p(0x6D, 'delay', 'In', 'bool', verified=True),
     # Input/stereo/FX-ret: raw 0-64 (top), 64 = 85.0 ms (checked on an input against Qu-Pad).
-    # Outputs (mix/main/group/matrix): raw 0-127 = 0-170 ms, per A&H's Qu MIDI Protocol V1.9+ doc
-    # (not yet desk-checked). The ms-per-step is the same ~1.33 ms either way. 0x6B = Insert In/Out (doc).
+    # Outputs (mix/main/group/matrix): raw 0-127 = 0-170 ms, per A&H's Qu MIDI Protocol V1.9+ doc,
+    # checked against Qu-Pad on Mix 1 and Main LR. The ms-per-step is the same ~1.33 ms either way. 0x6B = Insert In/Out (doc).
     _p(0x6C, 'delay', 'Time', 'lin', min=0, max=85, top=64, unit='ms', verified=True,
        wide=dict(kinds=['mix', 'main', 'group', 'matrix'], max=170, top=127)),
     _p(0x71, 'geq', 'In', 'bool', verified=True),
@@ -421,8 +421,8 @@ class QuMixer:
         self._emit('scene', num)
 
     def send_mmc(self, cmd):
-        """MIDI Machine Control transport (F0 7F 7F 06 TC F7). The Qu uses MMC for its
-        transport controls (and the QuDrive recorder); it is also what the desk emits to a DAW.
+        """MIDI Machine Control transport (F0 7F 7F 06 TC F7). Meant for a DAW connected
+        to the desk. Tested on a Qu-SB: Record does not start the desk's own Qu-Drive recorder.
         There is no transport status back over MIDI, so this is fire-and-forget."""
         tc = MMC_TC.get(cmd)
         if tc is None: return

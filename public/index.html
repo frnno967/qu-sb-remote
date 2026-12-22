@@ -232,8 +232,8 @@
       <input id="sceneNum" class="num" type="number" min="1" max="100" value="1">
       <button class="btn" id="sceneBtn">Recall</button>
     </div>
-    <div class="field" id="transport" title="MMC transport (MIDI Machine Control). Drives the Qu transport / USB recorder and any connected DAW. The mixer sends no transport status back over MIDI, so these are one-way controls.">
-      <span style="color:var(--dim)">Transport</span>
+    <div class="field" id="transport" title="Sends MIDI Machine Control (MMC), meant for recording software (a DAW) connected to the mixer. It does not control the mixer's own USB recorder (Qu-Drive). One-way: the buttons can't show whether anything is playing or recording.">
+      <span style="color:var(--dim)">DAW</span>
       <button class="btn tbtn" data-mmc="rew" title="Rewind">⏮</button>
       <button class="btn tbtn" data-mmc="play" title="Play">▶</button>
       <button class="btn tbtn rec" data-mmc="record" title="Record">●</button>
