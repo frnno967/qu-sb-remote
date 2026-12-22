@@ -9,7 +9,7 @@ import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
 from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_CONTROLS, fx_word, FX_DELAY, time_word, REC_CMD, PLAY_CMD, SELECT_CMD, SEEK_CMD, LOAD_CMD, \
-    DRIVE_FIELDS, TRACKS_AT, TRACKS
+    DRIVE_FIELDS, TRACKS_AT, TRACKS, DIRECT_AT
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
@@ -192,6 +192,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     elif acc['id'] in ds: ds[acc['id']][v] = acc['va']
                     elif acc['id'] == 0x51:
                         x['p'][0x51] = acc['va']
+                        nrpn(acc['ch'], 0x51, acc['va'], 0x07)          # the desk echoes it
                         if acc['va']:   # solo is exclusive by default on the Qu: cancel the others
                             for ch2, y in st.items():
                                 if ch2 != acc['ch'] and y['p'].get(0x51):
@@ -208,6 +209,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     if c['kind'] != 'mutegroup': nrpn(c['ch'], 0x17, x['fader'], 0x07)
                     out([0x90 | N, c['ch'], 0x7F if x['mute'] else 0x3F, 0x80 | N, c['ch'], 0])
                     for pid, va in x['p'].items():
+                        if pid == 0x51 and not va: continue      # the desk only mentions the solos that are on
                         nrpn(c['ch'], pid, va, 0x00 if pid in PROC_IDS or pid in (0x57, 0x12, 0x5D) else 0x07)
                     for band, va in x['geq'].items(): nrpn(c['ch'], GEQ_ID, va, band)
                     if c['kind'] in ('input', 'stereo', 'fxret'):
@@ -287,6 +289,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
         mid = {p['slot']: fx_word(p, p['top'] // 2) for p in FX_CONTROLS if p['type'] == FX_PRESETS[preset][1]}
         return {**mid, **(delay_defaults if FX_PRESETS[preset][1] == FX_DELAY else {})}
     fx_params = [fx_defaults(p) for p in fx]
+    tracks, direct = [*range(1, 17), 59, 60], [0]      # inputs 1-16, Main L/R; Insert Sends
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
     # Qu-Drive: recorders, players, and the sample counters sent to identified clients. As on the desk, a
@@ -354,6 +357,10 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
         if m[1] == 0x46:
             set_drive(m[3], int.from_bytes(m[5:9], 'little'))
             return
+        if m[1] == 0x15:                       # multitrack track sources
+            if m[3] == 0x23 and m[5] < TRACKS: tracks[m[5]] = m[6]
+            if m[3] == 0x27: direct[0] = m[5]
+            return
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')
             if n < 4 and preset < len(FX_PRESETS): fx[n] = preset; fx_params[n] = fx_defaults(preset)
@@ -378,7 +385,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for off, v in duck[i].items():
                 d[REC * (i + 1) + off:REC * (i + 1) + off + (2 if off in duck_defaults else 1)] = v.to_bytes(2 if off in duck_defaults else 1, 'little')
             if (i & ~1) in links: d[REC + i * REC] = 1
-        d[TRACKS_AT:TRACKS_AT + TRACKS] = bytes([*range(1, 17), 59, 60])      # inputs 1-16, Main L/R
+        d[TRACKS_AT:TRACKS_AT + TRACKS] = bytes(tracks)
+        d[DIRECT_AT] = direct[0]
         return bytes(d)
 
     def set_link(first, on):

@@ -14,10 +14,12 @@ import hashlib
 import json
 import mimetypes
 import os
+import signal
 import socket
 import struct
 import sys
 import threading
+import time
 import webbrowser
 from pathlib import Path
 
@@ -153,7 +155,7 @@ def hello():
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
             'proc': {'params': PROC + DUCK_PARAMS + FX_CONTROLS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
-                     'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS}
+                     'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS, 'rtaCh': rta['ch']}
 
 
 # The ducker and FX settings aren't in the MIDI protocol: they go over the Qu-Pad-port connection (qu_link.py).
@@ -182,7 +184,74 @@ def connect_desk_link():
     desk.connect('127.0.0.1' if args.demo else mixer.host)
 
 
-def on_client_message(m):
+# ---------- spectrum on any channel's EQ ----------
+# The Qu has one RTA, fed by the solo (PAFL) bus, so showing a channel's spectrum means soloing it. A browser
+# asks for this every 2 seconds while its EQ screen is open; when it stops asking (closed, asleep, network
+# gone), the solos are put back as they were.
+PAFL = 0x51
+RTA_KEEP = 6
+RTA_CHANNELS = {c['ch'] for c in CHANNELS if c['kind'] not in ('main', 'dca', 'mutegroup')}
+rta = {'ch': None, 'prev': [], 'client': None, 'until': 0, 'since': 0}
+
+
+def soloed():      # the mixer's first sync only mentions the solos that are on
+    return [ch for ch, s in mixer.state.items() if (s.get('p') or {}).get(PAFL) == 1]
+
+
+def set_solo(ch, on):
+    mixer.set_param(ch, PAFL, int(on), 7)
+
+
+def rta_channels(ch):
+    """The channels that light up when ch is soloed: a linked pair goes together."""
+    left = ch & ~1
+    linked = 0x20 <= ch < 0x40 and (left - 0x20 in desk.pairs if desk.connected else False)
+    return {left, left + 1} if linked else {ch}
+
+
+def rta_ready():
+    return mixer.info['connected'] and mixer.info['synced']
+
+
+def rta_ask(client, ch):
+    """A browser wants the spectrum of channel ch, or (None) no longer does."""
+    if ch is None:
+        if rta['client'] is client: rta_stop()
+        return
+    if not rta_ready() or ch not in RTA_CHANNELS:
+        return
+    if rta['ch'] == ch and rta['client'] is client:
+        rta['until'] = time.monotonic() + RTA_KEEP
+        return
+    before = rta['prev'] if rta['ch'] is not None else soloed()     # moving on to another channel keeps the original solos
+    for other in soloed():
+        if other not in rta_channels(ch): set_solo(other, False)
+    if ch not in soloed(): set_solo(ch, True)
+    rta.update(ch=ch, prev=before, client=client, until=time.monotonic() + RTA_KEEP, since=time.monotonic())
+    broadcast({'t': 'rta', 'ch': ch})
+
+
+def rta_stop(restore=True):
+    ch, prev = rta['ch'], rta['prev']
+    if ch is None: return
+    rta.update(ch=None, prev=[], client=None)
+    if restore:
+        for own in rta_channels(ch):
+            if own not in prev and own in soloed(): set_solo(own, False)
+        for other in prev:
+            if other not in soloed(): set_solo(other, True)
+    broadcast({'t': 'rta', 'ch': None})
+
+
+def rta_check():
+    if rta['ch'] is None or not rta_ready(): return      # no mixer: the solo is undone once it's back
+    if time.monotonic() - rta['since'] < 0.7: return      # the mixer is still echoing our own changes
+    now = set(soloed())
+    if rta['ch'] not in now or now - rta_channels(rta['ch']): rta_stop(restore=False)   # someone changed the solos: theirs stand
+    elif rta['client'] not in clients or time.monotonic() > rta['until']: rta_stop()
+
+
+def on_client_message(m, client=None):
     t = m.get('t')
     ch = int(m.get('ch', 0) or 0)
     v = max(0, min(127, int(m.get('v', 0) or 0)))
@@ -198,11 +267,13 @@ def on_client_message(m):
     elif t == 'scene': mixer.recall_scene(int(m.get('n', 1)))
     elif t == 'mmc': mixer.send_mmc(str(m.get('cmd', '')))
     elif t == 'connect' and not args.demo:
+        rta_stop()
         mixer.connect(str(m.get('host', '')).strip())
         connect_desk_link()
         config['host'] = mixer.host
         save_config()
     elif t == 'disconnect' and not args.demo:
+        rta_stop()
         mixer.disconnect()
         desk.disconnect()
     elif t == 'param':
@@ -224,6 +295,8 @@ def on_client_message(m):
     elif t == 'drive':          # open the Qu-Drive panel, or start/stop a recording
         if m.get('cmd') == 'watch': desk.watch_drive()
         elif m.get('cmd') in ('record', 'stop'): desk.record(m.get('kind'), m['cmd'] == 'record')
+        elif m.get('cmd') == 'source': desk.set_track_source(int(m.get('n', -1)), int(m.get('v', -1)))
+        elif m.get('cmd') == 'direct': desk.set_direct_outs(bool(m.get('on')))
         elif m.get('cmd') == 'play': desk.play(m.get('kind'), m.get('what'), float(m.get('v', 0)))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
@@ -233,6 +306,8 @@ def on_client_message(m):
                 (links.add if m.get('on') else links.discard)(ch)
                 config['links'] = sorted(links); save_config()
                 broadcast({'t': 'links', **links_msg()})
+    elif t == 'rta':
+        rta_ask(client, None if m.get('ch') is None else ch)
     elif t == 'scan':
         start_scan()
     elif t == 'quit':
@@ -305,6 +380,7 @@ async def meter_pump():
     global _latest_meters, _latest_rta
     while True:
         await asyncio.sleep(1 / 15)
+        rta_check()
         m, _latest_meters = _latest_meters, None
         r, _latest_rta = _latest_rta, None
         if m is None or not clients: continue
@@ -350,7 +426,7 @@ async def websocket_session(reader, writer, key):
             if mask:
                 for i in range(n): data[i] ^= mask[i & 3]
             if op == 0x1:
-                try: on_client_message(json.loads(data))
+                try: on_client_message(json.loads(data), writer)
                 except Exception as e: print('bad message:', e)
             elif op == 0x8:
                 writer.write(b'\x88\x00'); break
@@ -453,7 +529,10 @@ async def main():
         try: webbrowser.open(url)
         except Exception: pass
     asyncio.ensure_future(meter_pump())
-    await _stop.wait()
+    try: asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _stop.set)
+    except (NotImplementedError, RuntimeError): pass      # Windows
+    try: await _stop.wait()
+    finally: rta_stop()                                   # also on Ctrl+C: don't leave a channel soloed
     # Backstop: whatever happens below, the process is gone within 3 s.
     backstop = threading.Timer(3, lambda: os._exit(0)); backstop.daemon = True; backstop.start()
     server.close()

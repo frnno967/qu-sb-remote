@@ -29,6 +29,10 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
                               3 is also play/pause. We get no reply; watch the counters
     F7 46 46 <cmd> 00 <value LE32>
                               playback: PLAY_CMD, SELECT_CMD (track index), SEEK_CMD (samples), LOAD_CMD
+    F7 15 15 23 00 <track> <source> 00 00
+                              source of USB output / multitrack track 0-31 (ids: qu_protocol.TRACK_SOURCES)
+    F7 15 15 27 00 <0|1> 00 00 00
+                              channel, ST and group sources: 0 Insert Sends, 1 Direct Outs
   UDP: the client sends 7F 25 00 00 to the mixer's UDP port every second, or the mixer closes the
   TCP connection after about 6 s. The mixer streams meters to the client's UDP port; we ignore them.
 
@@ -332,6 +336,7 @@ class DeskLink:
         self._drive_seen = 0
         self._tracks = []               # source ids of the multitrack tracks
         self._direct = False
+        self._tracks_set = -9           # when we last changed one of these
         self._play_kind = ''            # player that _play_task is about
         self._rec_kind = ''             # recorder that _rec_phase is about
         self._rec_phase = ''            # 'starting' or 'stopping' while we wait for the mixer
@@ -476,6 +481,30 @@ class DeskLink:
         self._drive_error = ''
         self._rec_kind, self._rec_phase = kind, 'starting' if on else 'stopping'
         self._rec_task = asyncio.ensure_future(self._start_rec(kind) if on else self._stop_rec(kind))
+        self._show_drive()
+        return True
+
+    def _set_sources(self, sub, a, b=0):
+        """Not while recording: that would change what is being recorded."""
+        if not (self.connected and self._writer) or self.drive['mt']['phase'] != 'idle': return False
+        self._writer.write(bytes([0xF7, 0x15, 0x15, sub, 0, a, b, 0, 0]))
+        self._tracks_set = time.monotonic()
+        self._refresh(0.6)
+        return True
+
+    def set_track_source(self, track, source):
+        """Choose what multitrack track 0-17 records (a source id: qu_protocol.TRACK_SOURCES, 0 = none). The same
+        setting feeds that USB output to a computer."""
+        if not 0 <= track < len(self._tracks) or not 0 <= source <= 76 or not self._set_sources(0x23, track, source):
+            return False
+        self._tracks = [*self._tracks[:track], source, *self._tracks[track + 1:]]
+        self._show_drive()
+        return True
+
+    def set_direct_outs(self, on):
+        """Where channel, ST and group sources are taken: Direct Outs, or (off) Insert Sends."""
+        if not self._set_sources(0x27, int(bool(on))): return False
+        self._direct = bool(on)
         self._show_drive()
         return True
 
@@ -675,8 +704,9 @@ class DeskLink:
                     self._drive_ok = True
                 elif ty == 0x06:
                     self._set(True, pairs_from_state(payload))
-                    self._tracks = list(payload[TRACKS_AT:TRACKS_AT + TRACKS])
-                    self._direct = payload[DIRECT_AT:DIRECT_AT + 1] == b'\x01'
+                    if time.monotonic() - self._tracks_set > 0.5:
+                        self._tracks = list(payload[TRACKS_AT:TRACKS_AT + TRACKS])
+                        self._direct = payload[DIRECT_AT:DIRECT_AT + 1] == b'\x01'
                     if self._drive_want and not self._drive_asked: self._identify()
                     if time.monotonic() - self._fx_set > 0.5:
                         self._set_fx(fx_from_state(payload))

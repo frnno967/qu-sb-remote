@@ -286,7 +286,7 @@ Captured from Qu-Pad while recording and playing back on a real drive. Recording
 - **The recorded counters stall on a slow drive** (1.3 s for stereo, 5.8 s for multitrack), so the app waits 3 s and 9 s without movement before it calls a recording stopped (`DRIVE_HOLD`). For multitrack, a change of track length also means it has been saved.
 - **Level meters** come from the normal MIDI meter block (Qu-Pad's UDP `7F 23` + `7F 24` are the same 790 values): 653/654 = stereo recorder L/R, 647/648 = Main L/R post-fader. With the source set to Insert Sends, a multitrack track fed by an input records it **post-preamp** (block value 0), checked on the desk: with Input 1 muted, Qu-Pad's bar stayed and matched that value.
 - **What each track records** is in the state dump: one source id per USB output from offset 21657 (the first 18 are the Qu-Drive tracks). 0 none, 1-32 inputs, 33-38 ST 1-3 L/R, 39-46 FX returns L/R, 47-50 Mix 1-4, 51-56 Mix 5-10, 57/58 LR Pre L/R, 59/60 LR L/R, 61 L+R Pre, 62 L+R, 63-70 groups, 71-74 matrix, 75/76 PAFL. Checked by setting 33, 39, 47, 51, 63 and 71 in Qu-Pad (IOPatch, USB Audio, needs **Apply**); the rest follow the order on that screen.
-- **Offset 21721:** "CH/ST/grp source", 0 Insert Sends, 1 Direct Outs. The app picks the meter to match (`TRACK_SOURCES`). Only the inputs' Insert Sends meter and Main LR have been compared with Qu-Pad; the others follow A&H's meter table. The set commands weren't captured.
+- **Offset 21721:** "CH/ST/grp source", 0 Insert Sends, 1 Direct Outs. The app picks the meter to match (`TRACK_SOURCES`). Only the inputs' Insert Sends meter and Main LR have been compared with Qu-Pad; the others follow A&H's meter table. Set commands (captured 2026-12-21, sent when Apply is pressed): `F7 15 15 23 00 <track from 0> <source id> 00 00` and `F7 15 15 27 00 <0 Insert Sends, 1 Direct Outs> 00 00 00`. In the app (`DeskLink.set_track_source`, `set_direct_outs`; menus on the track meters in the Qu-Drive panel), refused during a multitrack recording. Tested on the desk from the browser: Qu-Pad followed, and the state was restored exactly. USB outputs 19-32 (computer only) aren't in the app.
 - **Playback (in the app, `DeskLink.play`):** `17` = 1 loads the stereo player (offset 52 becomes 1), needed after a drive is inserted; 0 unloads it. Stereo `19`: 3 = play/pause toggle, 2 = stop (back to 0), 5 = next track. Multitrack `13`: 3 = play/pause, 2 = stop. Select (`15`, `11`) and seek (`1A`, `14`, also while paused) work. Offsets 32 and 50 are the selected multitrack and stereo track's index. Selecting a track that isn't there is ignored. Checked on the desk from the browser panel for both players. A slow drive takes over 1 s to start a track, so Stop is always enabled, and Record and a second Play are refused meanwhile.
 - **The old, very slow stick** dropped out during a test, 1-2 s after stereo `5` (next) was sent; the mixer then no longer saw it. Cause not proven. Selecting by index does the same job, so `5` isn't needed.
 - **A faster drive** recorded 18 tracks without errors and saved within 3 s. The first multitrack recording on an empty drive works.
@@ -297,15 +297,12 @@ Captured from Qu-Pad while recording and playing back on a real drive. Recording
 - The ducker, FX and tap commands work without any of this.
 - With Qu-Pad and one of our connections identified, the mixer closed another of ours as soon as it sent the identify request. The app sends it on one connection, and if refused it reconnects without it and says so in the panel.
 
-## Candidate feature — auto-PAFL RTA for any channel's EQ (not started)
-Extend the RTA overlay (above) to **every** channel's EQ screen, not just Main LR, by having the app **PAFL (solo) the channel while its EQ screen is open** so the Qu's single RTA analyses it — the X32-like "open EQ → see this channel's spectrum" behaviour. The decode and drawing already exist (`eqGraph`'s `rtaBars`/`rtaSink`); this is mostly wiring the solo.
-
-**Design / caveats (why it's opt-in, default off):**
-- Soloing changes the **PAFL/headphone/monitor** output, so this is **not** side-effect-free like the Main LR case. It must be an explicit user toggle, off by default, clearly labelled.
-- On open: send `{t:'param', id:0x51 (PAFL), vx:7, v:1}` for that channel; on close/switch, set it back to its **previous** PAFL state (snapshot `p[0x51]` first, don't just force 0 — the channel may have been soloed already). Watch for the Qu's exclusive-solo behaviour (soloing one can clear others; the mixer reports `0x51` changes, so track them).
-- Only enable the overlay for a channel once its own PAFL is confirmed active (the existing label already shows "solo source" vs "main mix"); show a clear "soloing for RTA" indicator so the engineer knows the monitor bus is live.
-- Consider: don't auto-PAFL if a show is live / add a confirm, and restore PAFL on disconnect. Pre/post-EQ for input channels is unverified (Main LR was post-EQ; input RTA tap point may differ — check on the desk).
-- Writing PAFL (`0x51`) is already supported (`WRITABLE_PARAMS`, and the strip solo buttons use it), so no new protocol work — just UI + careful state restore.
+## Spectrum on any channel's EQ: in the app (2026-12-21)
+**Spectrum** button on the HPF and PEQ screens of every channel except Main LR (which always shows it). Off by default; it solos the channel, because the Qu's one RTA hears the PAFL bus.
+- **The server does the soloing** (`rta_ask`, `rta_stop`, `rta_check` in `server.py`), so it can always undo it. The browser repeats `{t:'rta', ch}` every 2 s while the screen is showing and sends `ch: null` when it isn't; after 6 s of silence, a closed browser or a stopped app the original solos come back.
+- If the solos are changed from anywhere else meanwhile, those stand: nothing is restored and the button goes off.
+- **How the mixer reports solos (0x51):** the first sync only mentions the ones that are on. Every change is echoed, and with exclusive solo the cancelled channel is reported as 0. A linked pair solos together. Solos aren't in the state dump.
+- **Checked on the desk from the browser:** inputs, ST, FX return, mix, group and matrix; stepping through quickly; an earlier solo coming back; a linked pair; someone else's solo; stopping the app while it was on. Only Input 1 had signal. Inputs are also **post-EQ**: switching Input 1's PEQ (+6.9 dB at 6.74 kHz) off and on moved the bars there by 6-7 dB.
 
 ## How to map a setting (screen mirroring, the method used so far)
 1. **Mirror the iPad.** The iPad is connected to the Mac by USB. Run `osascript -e 'tell application "QuickTime Player" to new movie recording'`, then the user picks **iPad** as the camera with the arrow next to the record button (QuickTime's scripting can't select it). Mirroring only shows the screen: **the user has to move Qu-Pad's controls.**
@@ -333,7 +330,7 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 ## Next steps
 The ducker, FX presets and settings, tap tempo and Qu-Drive recording and playback are all in the app and tested on the desk.
 1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows; find out why the mixer doesn't send us the track names.
-2. **Possible features:** auto-PAFL RTA for any channel's EQ (designed, see its section; opt-in, restores the prior PAFL state); setting track sources / USB routing (reading is done, the commands need a capture); scene names and storing (not investigated).
+2. **Possible features:** USB outputs 19-32 (same command as the track sources); scene names and storing (not investigated).
 3. **Small open points:** does MMC reach a DAW over USB; the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
 
 **Safety, as before:**

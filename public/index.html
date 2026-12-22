@@ -59,7 +59,10 @@
   .dplay .dtrk { min-width: 64px; margin-left: 6px; }
   .drec { color: #ff5b5b; }
   .dvm { flex-basis: 100%; display: flex; gap: 4px; }
-  .dvt { flex: 1 1 0; min-width: 0; max-width: 44px; text-align: center; font-size: 10px; color: var(--dim); }
+  .dsrc { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; } .dsrc:disabled { cursor: default; }
+  .dvt:has(.dsrc:enabled:hover), .dvt:has(.dsrc:focus-visible) { color: var(--text); background: var(--panel2); border-radius: 4px; }
+  .dfrom { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--dim); }
+  .dvt { position: relative; flex: 1 1 0; min-width: 0; max-width: 44px; text-align: center; font-size: 10px; color: var(--dim); }
   /* -30 to +18 dB, like Qu-Pad's; the dark line is 0 dB */
   .dvt i { display: block; position: relative; height: 110px; width: 10px; margin: 0 auto 4px; border-radius: 2px; overflow: hidden;
     background: linear-gradient(to top, #2fd36b 60%, #e6c229 66%, #e6c229 80%, #ff4b3e 88%); }
@@ -206,6 +209,7 @@
   .pk .pv { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ro .knob, .ro.knob { cursor: not-allowed; }
   .ptg { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); font-weight: 700; font-size: 11px; cursor: pointer; }
+  .ptg.rtabtn.on { background: #ffd84c; border-color: #ffd84c; color: #2a2000; }
   .ptg.on { background: var(--ok); border-color: var(--ok); color: #002611; }
   .btn:disabled { cursor: not-allowed; opacity: .45; }
   .ptg:disabled, .seg button:disabled { cursor: not-allowed; opacity: .75; }
@@ -323,6 +327,7 @@
     <div class="drow" data-kind="mt"><b>Multitrack</b><span class="dst"></span>
       <button class="btn drec">● Record</button><button class="btn dstop">■ Stop</button>
       <div class="dvm"></div>
+      <div class="dfrom"><span>Click a track's meter to choose its source. Take channels from:</span><div class="seg"><button title="Before EQ, mute and fader">Insert Sends</button><button title="Where each channel's direct output is taken">Direct Outs</button></div><span>These also feed a computer connected by USB.</span></div>
       <div class="dplay"><button class="btn tbtn dprev" title="Previous track">⏮</button><button class="btn tbtn dtog" title="Play / pause">▶</button><button class="btn tbtn dpstop" title="Stop playback">■</button><button class="btn tbtn dnext" title="Next track">⏭</button>
         <span class="dtrk"></span><input type="range" min="0" step="1"><span class="dpos"></span><span class="pk-sub">Plays on the channels whose source is USB</span></div></div>
     <div class="pnote" id="dvNote" style="margin-bottom:14px" hidden></div>
@@ -387,7 +392,7 @@ let fx = [], FX_PRESETS = [], FX_TYPES = {};     // what's in each FX unit (empt
 let drive = { on: false };      // the mixer's USB recorder (Qu-Drive)
 let duck = {};      // ch -> ducker settings; empty when the Qu-Pad-port connection isn't up
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
-let RTA_FREQS = [], rtaData = null, rtaSink = null;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
+let RTA_FREQS = [], rtaData = null, rtaSink = null, rtaCh = null, rtaWant = false;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
 let meterUi = {};   // ch -> [fn(l, r, pre)]
 let bus = null, layer = LAYERS[0];
 const touched = new Set();
@@ -410,6 +415,7 @@ function onMsg(m) {
     fx = m.fx || []; FX_PRESETS = m.fxPresets || []; FX_TYPES = m.fxTypes || {};
     if (m.proc) PROC = m.proc;
     if (m.rtaFreqs) RTA_FREQS = m.rtaFreqs;
+    rtaCh = m.rtaCh ?? null; rtaAsk();
     if (procCh != null) renderProc();
     $('#demo').hidden = !demo;
     setHost(m.host); setRemote(m.remote);
@@ -434,6 +440,11 @@ function onMsg(m) {
     const key = `ds:${m.id}:${m.vx}`;
     if (!touched.has(key)) refresh(key);
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
+  } else if (m.t === 'rta') {
+    const was = rtaCh; rtaCh = m.ch;
+    // the solo was changed from elsewhere (desk, Qu-Pad, another browser): leave it alone
+    if (rtaWant && rtaAsked != null && was === rtaAsked && rtaCh !== rtaAsked) { rtaWant = false; rtaAsked = null; toast('Spectrum off: the solo was changed elsewhere'); }
+    rtaBtns();
   } else if (m.t === 'drive') { drive = m.v; drawDrive();
   } else if (m.t === 'fx') {
     const was = fx.map(f => f.type).join(), old = fx, f0 = fxUnit(procCh); fx = m.v;
@@ -1080,7 +1091,7 @@ function renderAssign() {
   }
 }
 function openProc(ch) { procCh = ch; $('#proc').hidden = false; renderProc(); }
-function closeProc() { procCh = null; rtaSink = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
+function closeProc() { procCh = null; rtaAsk(); rtaSink = null; $('#proc').hidden = true; for (const k in pui) delete pui[k]; $('#procBody').innerHTML = ''; }
 function stepProc(dir) {
   const list = CH.filter(c => procSections(c).length);
   const i = list.findIndex(c => c.ch === procCh);
@@ -1119,6 +1130,7 @@ function renderProc() {
     tabs.appendChild(t);
   }
   const body = $('#procBody'); body.innerHTML = '';
+  rtaAsk();
   ({ fx: secFx, hpf: secHpf, gate: secGate, duck: secDuck, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
 }
 
@@ -1211,16 +1223,38 @@ function magDb(c, f, fs = 48000) {
 }
 const octQ = (n) => Math.sqrt(Math.pow(2, n)) / (Math.pow(2, n) - 1);
 
+// Spectrum of any channel: the server solos it while this is asked for (repeated every 2 s, see server.py), so
+// it's off until the user turns it on, and pauses when the EQ screen or the browser tab isn't showing.
+const canRta = (c) => !['main', 'dca', 'mutegroup'].includes(c.kind);
+let rtaAsked = null;
+function rtaAsk() {
+  const c = procCh != null && CH.find(x => x.ch === procCh);
+  const ch = rtaWant && c && !document.hidden && ['peq', 'hpf'].includes(procTab) && canRta(c) ? c.ch : null;
+  if (ch != null || rtaAsked != null) send({ t: 'rta', ch });
+  rtaAsked = ch;
+}
+setInterval(() => { if (rtaAsked != null) rtaAsk(); }, 2000);
+document.addEventListener('visibilitychange', rtaAsk);
+window.addEventListener('pagehide', () => { if (rtaAsked != null) send({ t: 'rta', ch: null }); });
+function rtaBtns() { document.querySelectorAll('.rtabtn').forEach(b => { b.classList.toggle('on', rtaWant); b.textContent = rtaWant ? 'Spectrum on (soloed)' : 'Spectrum'; }); }
+function rtaGroup(c) {
+  if (!canRta(c) || !RTA_FREQS.length) return null;
+  const b = el('button', 'ptg rtabtn');
+  b.title = "Shows this channel's live spectrum behind the curve. The mixer can only do that by soloing the channel,\nso the headphones and monitor output change while it's on. Your solos are put back afterwards.";
+  b.onclick = () => { rtaWant = !rtaWant; rtaBtns(); rtaAsk(); };
+  const g = group('Spectrum (solos)', b); b.classList.toggle('on', rtaWant); b.textContent = rtaWant ? 'Spectrum on (soloed)' : 'Spectrum';
+  return g;
+}
 function eqGraph(c) {
   const W = 960, H = 190, R = 18, svg = svgEl('svg', { class: 'pgraph', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
   const fx = (f) => Math.log(f / 20) / Math.log(1000) * W, gy = (g) => H / 2 - g / R * (H / 2 - 8);
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { svg.appendChild(svgEl('line', { class: 'grid', x1: fx(f), x2: fx(f), y1: 0, y2: H })); const t = svgEl('text', { x: fx(f) + 3, y: H - 4 }); t.textContent = f >= 1000 ? f / 1000 + 'k' : f; svg.appendChild(t); }
   for (const g of [-12, -6, 6, 12]) { svg.appendChild(svgEl('line', { class: 'grid', x1: 0, x2: W, y1: gy(g), y2: gy(g) })); const t = svgEl('text', { x: 3, y: gy(g) - 2 }); t.textContent = (g > 0 ? '+' : '') + g; svg.appendChild(t); }
   svg.appendChild(svgEl('line', { class: 'grid zero', x1: 0, x2: W, y1: gy(0), y2: gy(0) }));
-  // RTA spectrum overlay (behind the curve). Only on Main LR, where the Qu's single PAFL-fed RTA
-  // analyses the main mix with nothing soloed — no soloing, no side effects.
+  // RTA spectrum overlay (behind the curve). The Qu's single RTA hears the solo (PAFL) bus: the main mix with
+  // nothing soloed, so Main LR always has it; other channels only when the user turns it on (rtaAsk).
   let rtaBars = null, rtaLbl = null;
-  if (c.kind === 'main' && RTA_FREQS.length) {
+  if ((c.kind === 'main' || canRta(c)) && RTA_FREQS.length) {
     const grp = svgEl('g', { class: 'rta' });
     const bw = W / RTA_FREQS.length * 0.82;
     rtaBars = RTA_FREQS.map(f => { const rc = svgEl('rect', { x: (fx(f) - bw / 2).toFixed(1), width: bw.toFixed(1), y: H, height: 0 }); grp.appendChild(rc); return rc; });
@@ -1228,9 +1262,14 @@ function eqGraph(c) {
     rtaLbl = svgEl('text', { class: 'rtalbl', x: W - 6, y: 13 }); svg.appendChild(rtaLbl);
     const drawRta = (data) => {
       if (!rtaBars) return;
+      if (c.kind !== 'main') {
+        const live = rtaWant && rtaCh === c.ch; rtaLbl.textContent = live ? 'RTA: this channel, soloed' : ''; grp.style.display = live ? '' : 'none';
+        if (!live) return;
+      } else {
       const solo = CH.some(ch => (state[ch.ch].p || {})[0x51] === 1);
       rtaLbl.textContent = solo ? 'RTA: solo source' : 'RTA: main mix';
       svg.classList.toggle('rta-dim', solo);
+      }
       if (!data) return;
       for (let k = 0; k < rtaBars.length; k++) {
         const y = Math.max(0, Math.min(H, H * (1 - (data[k] + 90) / 90)));   // -90..0 dB -> bottom..top
@@ -1359,7 +1398,7 @@ function secHpf(c, body) {
   body.append(eqGraph(c));
   body.appendChild(el('div', 'prow')).append(
     group('High-pass filter', ptoggle(ch, pdef('hpf', 'In')), pknob(ch, pdef('hpf', 'Frequency'))),
-    group('Polarity', ptoggle(ch, pdef('hpf', 'Polarity'), 'Ø Invert')));
+    group('Polarity', ptoggle(ch, pdef('hpf', 'Polarity'), 'Ø Invert')), ...[rtaGroup(c)].filter(Boolean));
 }
 function secGate(c, body) {
   const ch = c.ch, k = (n) => pknob(ch, pdef('gate', n));
@@ -1416,7 +1455,7 @@ function secPeq(c, body) {
   // HPF controls duplicated here (its dot is already on the graph) for channels that have an HPF
   if (procSections(c).some(x => x.id === 'hpf'))
     row.append(group('High-pass filter', ptoggle(ch, pdef('hpf', 'In')), pknob(ch, pdef('hpf', 'Frequency'))));
-  row.append(group('PEQ', ptoggle(ch, pdef('peq', 'In'))));
+  row.append(group('PEQ', ptoggle(ch, pdef('peq', 'In'))), ...[rtaGroup(c)].filter(Boolean));
   const names = { LF: 'Low', LM: 'Low-mid', HM: 'High-mid', HF: 'High' };
   for (const b of ['LF', 'LM', 'HM', 'HF']) {
     row.append(group(names[b], pseg(ch, pdef('peq', 'Type', b)), pknob(ch, pdef('peq', 'Gain', b)), pknob(ch, pdef('peq', 'Freq', b)), pknob(ch, pdef('peq', 'Width', b))));
@@ -1575,17 +1614,34 @@ function drawPlayer(row, r, ok, otherPlaying) {
 let TRACK_SOURCES = {};
 const trackLabel = (id) => [TRACK_SOURCES[id] || (id ? '?' : '–'), id >= 1 && id <= 32 ? (state[0x1F + id] || {}).name || '' : ''];
 let driveBars = [], driveBarKey = '';
+const SOURCE_GROUPS = [['Inputs', 1, 32], ['Stereo inputs', 33, 38], ['FX returns', 39, 46], ['Mixes', 47, 56], ['Main', 57, 62], ['Groups', 63, 70], ['Matrix', 71, 74], ['Solo', 75, 76]];
+function sourceMenu(track) {      // invisible, on top of the track's meter: click the meter to choose its source
+  const sel = document.createElement('select'); sel.className = 'dsrc'; sel.title = `Track ${track + 1}: choose what it records`;
+  sel.add(new Option('None', 0));
+  for (const [name, a, b] of SOURCE_GROUPS) {
+    const g = document.createElement('optgroup'); g.label = name;
+    for (let id = a; id <= b; id++) if (TRACK_SOURCES[id]) g.appendChild(new Option(trackLabel(id).filter(Boolean).join(' – '), id));
+    sel.add(g);
+  }
+  sel.value = drive.tracks[track]; sel.disabled = drive.mt.phase !== 'idle';
+  sel.onchange = () => send({ t: 'drive', cmd: 'source', n: track, v: +sel.value });
+  return sel;
+}
 function buildDriveMeters() {
   const labels = [['L', ''], ['R', ''], ...drive.tracks.map(trackLabel)], key = JSON.stringify([labels, drive.direct]);
+  const locked = drive.mt.phase !== 'idle';
+  document.querySelectorAll('#drive .dsrc, #drive .dfrom button').forEach(x => { x.disabled = locked; });
+  document.querySelectorAll('#drive .dfrom button').forEach((b, i) => b.classList.toggle('on', !!i === !!drive.direct));
   if (key === driveBarKey) return;
   driveBarKey = key; driveBars = [];
   driveRows.forEach(row => { row.querySelector('.dvm').innerHTML = ''; });
-  driveRows[1].title = drive.direct ? 'Channels are recorded from their Direct Outs (set in Qu-Pad: IOPatch, USB Audio)' : 'Channels are recorded from their Insert Sends: before EQ, mute and fader (set in Qu-Pad: IOPatch, USB Audio)';
+  driveRows[1].title = drive.direct ? 'Channels are recorded from their Direct Outs ' : 'Channels are recorded from their Insert Sends: before EQ, mute and fader';
   labels.forEach(([a, b], n) => {
     const t = document.createElement('div'); t.className = 'dvt';
     const bar = document.createElement('i'), l1 = document.createElement('span'), l2 = document.createElement('span');
     l1.textContent = a; l2.textContent = b; t.title = `${n < 2 ? 'Stereo recording' : 'Track ' + (n - 1)}: ${a} ${b}`;
     t.append(bar, l1, l2);
+    if (n > 1) t.appendChild(sourceMenu(n - 2));
     driveRows[n < 2 ? 0 : 1].querySelector('.dvm').appendChild(t); driveBars.push(bar);
   });
 }
@@ -1593,6 +1649,7 @@ function driveLevels(v) {
   if ($('#drive').hidden) return;
   v.forEach((db, n) => { if (driveBars[n]) driveBars[n].style.setProperty('--off', Math.max(0, Math.min(100, (18 - (db ?? -90)) / 48 * 100)) + '%'); });
 }
+document.querySelectorAll('#drive .dfrom button').forEach((b, i) => { b.onclick = () => send({ t: 'drive', cmd: 'direct', on: !!i }); });
 $('#driveBtn').onclick = () => { $('#drive').hidden = false; drawDrive(); send({ t: 'drive', cmd: 'watch' }); };
 $('#driveClose').onclick = () => { $('#drive').hidden = true; };
 $('#drive').onclick = (e) => { if (e.target === $('#drive')) $('#drive').hidden = true; };
