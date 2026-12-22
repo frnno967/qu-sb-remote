@@ -17,10 +17,12 @@ Run the Python server on a computer. Control the mixer in a browser on that comp
 - **Main LR routing:** on the *Main LR* view, each source has a **→ LR** toggle for whether it feeds the main mix.
 - **DCA & Mute Groups:** on the *DCA & Mute Grp* layer, each group master has an **ASSIGN** button that opens a panel for choosing which channels belong to that DCA or mute group.
 - **Input source:** a small button under each input's gain knob switches the source — **Local** preamp, **dSNAKE** stage box, or **USB** — and the gain control follows (preamp gain or digital trim).
-- **Qu-Drive recording:** start and stop stereo and 18-track multitrack recordings on the USB drive plugged into the mixer, with elapsed time and a level meter for every track. Play them back too: play, pause, seek, and previous/next track.
+- **Qu-Drive recording:** start and stop stereo and 18-track multitrack recordings on the USB drive plugged into the mixer, with elapsed time and a level meter for every track. Play them back too: pick a track by name, play, pause and seek. Choose what each multitrack track records.
 - **Finds your mixer automatically.** Pick it from a list.
 - Channel names are read from the mixer. Click a name to rename it (6 characters max).
-- Scenes (1–100) by name: recall, store the current mix, rename and clear (the **⋯** button next to Recall)
+- **Ducker, FX presets and FX settings**, which the mixer's MIDI protocol doesn't offer
+- **Transport buttons for Logic Pro** and other recording software, when the app runs on a Mac
+- **Scenes** (1–100) by name: recall, store the current mix, rename and clear (the **⋯** button next to Recall)
 - Two-way sync: when someone changes something on the desk or in Qu-Pad, the screen updates
 - Any number of phones or tablets can connect to the app at the same time
 
@@ -44,7 +46,7 @@ To switch mixers later, press **Mixer: …** in the top bar. You can also type a
 **Phones and tablets:** open the address on the **Remote:** button at the top of the app (click it to copy), which is also printed at startup as "Phones/tablets" (for example `http://192.168.1.20:8080`).
 Add it to the home screen to get a full-screen app. On Ubuntu, if phones can't connect and the firewall is on (`sudo ufw status`), run `sudo ufw allow 8080/tcp`.
 
-**Updating:** delete the old folder and unzip the new version in its place. Your remembered mixer is kept, because settings are stored outside the app folder
+**Updating:** if you cloned the app with git, run `git pull` in its folder. Otherwise delete the old folder and unzip the new version in its place. Your remembered mixer is kept, because settings are stored outside the app folder
 (`~/.config/qu-sb-remote/` on Linux, `%APPDATA%\qu-sb-remote` on Windows, `~/Library/Application Support/qu-sb-remote` on Mac).
 On Linux, the app menu entry repairs itself the first time you start the new copy. Or run `bash install-linux-menu-entry.sh` again.
 To remove the launcher completely, run `python3 linux_launcher.py --remove`.
@@ -78,6 +80,8 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Output balance:** the master strips of stereo outputs (Main LR, Mix 5-6 to 9-10, groups and matrix) have the same slider for left/right balance.
 - **Qu-Drive:** opens the recorder panel. Starting takes about 3 seconds while the mixer prepares the drive. Recording carries on in the mixer if you close the panel or the app. Click a track's meter to choose what it records (not while recording); the same setting feeds a computer connected by USB. With **Insert Sends**, inputs are recorded straight after the preamp, so mutes, faders and EQ don't affect them; **Direct Outs** takes each channel's direct output instead. Stereo playback comes out on ST 3, and multitrack on the channels whose source is USB. Pick a track by name from the menu; new recordings show up there after a few seconds. Format the drive in the mixer first, or it may refuse to play stereo recordings. Multitrack needs a fast drive: the panel warns you if the drive can't keep up. The **DAW** window is separate and doesn't control this recorder.
 - **DAW:** opens a small window with transport buttons for recording software such as Logic Pro (rewind, stop, play, record, fast forward), also from a phone or tablet. This works when the app runs on a Mac, on the same computer as the recording software. The app shows up there as a MIDI input called **Qu-SB Remote**; turn on listening to MIDI Machine Control (MMC) in the recording software.
+  In Logic Pro that's in **File → Project Settings → Synchronization → MIDI**, saved with each project. The buttons can't show whether the software is playing or recording.
+- **Scenes:** pick one by name at the top and press **Recall** (it asks first). **⋯** opens the list, where you can store the current mix, rename or clear a scene. Names can have up to 14 characters. Changes made in Qu-Pad show up within about 20 seconds. Recall filters and safes can only be set in Qu-Pad. Like the ducker, names and storing use the connection on Qu-Pad's port; without it you can still recall scenes by number.
 - Mutes are always the channel's own mute.
 - **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
   The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.
@@ -104,7 +108,7 @@ Press **PROC** on a strip to open its processing: HPF, gate, ducker (inputs), PE
 A&H doesn't document which MIDI number is which setting or how values convert to dB, Hz or ms. The app's mapping (the `PROC` table in `qu_protocol.py`) was worked out by changing each setting in Qu-Pad and comparing what Qu-Pad shows with what the mixer reports. Every setting on these screens has been checked that way on a Qu-SB (firmware 1.97). The controls were also tested from the app's screens on the real mixer.
 - **Fixed steps, as in Qu-Pad:** PEQ width (25 steps, 1.5 to 1/9 octave, with shelf on the low and high bands) and compressor ratio (17 steps, 1:1 to ∞).
 - **MIDI is coarser than Qu-Pad:** the mixer reports each setting in 128 steps, so a value set in Qu-Pad (for example 200 Hz) may show here as the nearest step (196 Hz). Delay goes up to 85 ms in steps of about 1.3 ms. The GEQ's 0 dB is really +0.09 dB, because no step falls exactly on zero.
-- **Not available over MIDI:** the ducker and FX settings (the app uses Qu-Pad's own protocol for those), and anything else not on these screens, such as routing.
+- **Not available over MIDI:** the ducker, FX settings, Qu-Drive, and scene names and storing (the app uses Qu-Pad's own protocol for those), and anything else not on these screens, such as routing.
 
 A parameter whose entry isn't marked `verified: True` stays read-only on a real mixer unless the app is started with `--allow-unverified`. All current ones are verified. In `--demo` everything works.
 
@@ -139,8 +143,9 @@ Everything is saved to `qu_probe_log.txt`.
 - `qu_protocol.py` – Qu MIDI protocol: connection, keep-alive, parsing and commands, and the processing parameter table (`PROC`)
 - `discovery.py` – network search for mixers
 - `public/index.html` – the whole UI (one file)
-- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including desk links, the ducker and FX presets on a simulated Qu-Pad port
-- `qu_link.py` – desk stereo links, the ducker and FX presets over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
+- `mock_mixer.py` – simulated Qu-SB for `--demo` and testing, including a simulated Qu-Pad port (desk links, ducker, FX, Qu-Drive and scenes)
+- `daw_midi.py` – MIDI port for the DAW buttons (Mac only)
+- `qu_link.py` – desk stereo links, the ducker, FX, Qu-Drive and scenes over Qu-Pad's protocol (TCP 51326); also a command-line tool: `python3 qu_link.py --ip <mixer-ip>` shows linked pairs, `--set 7 on|off` links or unlinks 7+8
 - `qu_probe.py` – read-only mixer test
 - `tools/param_capture.py`, `tools/snapshot_capture.py` – read-only capture tools for mapping mixer settings (log every change, or compare full-state snapshots)
 - `linux_launcher.py` – creates, repairs or removes the Linux app-menu launcher

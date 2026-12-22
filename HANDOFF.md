@@ -1,4 +1,4 @@
-# Qu-SB Remote – handoff notes (updated 2026-12-21, after the firmware, RTA and PEQ-UI session)
+# Qu-SB Remote – handoff notes (updated 2026-12-22, after the scenes, track names and DAW session)
 
 Paste this into a new Claude Code session to continue the work.
 
@@ -10,14 +10,15 @@ Paste this into a new Claude Code session to continue the work.
 
 ## The project
 - A browser-based remote for an Allen & Heath **Qu-SB** mixer. It is **Python only** (standard library, Python 3.8+); the Node version was dropped.
-- The app runs on the user's **Ubuntu** computer, which is on **Wi-Fi**.
+- The app runs on the user's **Ubuntu** computer (Wi-Fi) or on the **Mac**, where it can also control Logic Pro. The user often controls it from an **iPad** in Safari.
 - Files:
   - `server.py`: web server, WebSocket bridge and settings
   - `qu_protocol.py`: Qu MIDI protocol
   - `discovery.py`: finds mixers on the network
   - `public/index.html`: the whole UI
   - `mock_mixer.py`: simulated mixer (`--demo`)
-  - `qu_link.py`: desk stereo links over Qu-Pad's protocol (TCP 51326); also a CLI (`--ip`, `--set 7 on|off`)
+  - `daw_midi.py`: MIDI port on a Mac for the DAW transport buttons
+  - `qu_link.py`: everything over Qu-Pad's protocol (TCP 51326): stereo links, ducker, FX, Qu-Drive, track sources and names, scenes; also a CLI (`--ip`, `--set 7 on|off`)
   - `qu_probe.py`: read-only test against a real mixer
   - `linux_launcher.py`: Linux app-menu launcher
   - `tools/`: helpers for mapping the protocol (see "How to map a setting" below)
@@ -26,11 +27,14 @@ Paste this into a new Claude Code session to continue the work.
 ## The mixer
 - Qu-SB at **192.168.0.163**, firmware **1.97**, MIDI channel **1**. It is on an **unmanaged switch**, and the user's **Mac** is wired to the same switch.
 - **Inputs 1+2 are stereo-linked on the desk:** their pans mirror and phantom power follows the link.
+- It is connected to the Mac by USB (32-in/32-out audio, and a MIDI port called `QU-SB MIDI Out`).
 - The MIDI-over-TCP port is **51325**, and the mixer accepts **only one** client there. Close the Qu-SB Remote app before running any probe. Qu-Pad uses its own connection and can run alongside.
 
 ## User preferences
 - **No confirmation prompts for phantom power.**
-- **Testing commands on the real mixer is allowed without asking** (user, 2026-12-21). Snapshot before and after, and put settings back.
+- **Testing commands on the real mixer is allowed without asking** (user, 2026-12-21). Snapshot before and after, and put settings back. Scene recalls still need a yes each time.
+- **Close Logic before testing the DAW buttons**, or test without pressing them: Logic takes commands from the `--demo` copy too, and a test once started it playing.
+- Wants large touch targets on the iPad.
 
 ## Done so far
 1. **Fixed the meter decoding in `qu_protocol.py`.** This was checked against a real capture and then in the app by the user ("meters looked good").
@@ -145,10 +149,15 @@ Full read-only analysis of `QuSBUpdtV1_97_4574.QUU` (unzipped from the firmware 
 
 **Confirmed present in the mixer but NOT reachable over MIDI** (so not app-addable without the Qu-Pad protocol): **ducker**, **direct outs** (with follow-fader/mute options) and **inserts**, **signal generator / talkback**, **scene store** and **library/show management**. The DSP chain the firmware implements per channel is HPF, 4-band PEQ, Gate, Compressor, Ducker, Delay (+ GEQ on outputs) — all already in the app except the ducker.
 
-## MMC transport bar — added (2026-12-21, committed `e9343d2`)
-> **Result (2026-12-21): MMC does not drive Qu-Drive.** With a USB drive in and Qu-Pad's Qu-Drive page open (Record buttons enabled), Record then Stop were sent twice: no timer moved and no recording appeared. The bar is now labelled **DAW**. **MMC doesn't reach a DAW over USB either (2026-12-22):** with a CoreMIDI listener on the `QU-SB MIDI Out` USB port, a pan change from the app showed up at once, but none of the six MMC commands did. So since 2026-12-22 the buttons don't go through the mixer: `daw_midi.py` makes a CoreMIDI virtual source called **Qu-SB Remote** (ctypes, Mac only) and sends MMC there. The user runs Logic Pro and the app on the same Mac. All six commands seen on that port by a listener; the user tried them in Logic: Pause did nothing there, so it was removed. The header's **DAW** button opens a small window with them (`#transport`); on other systems they are greyed out. `send_mmc` and `MMC_TC`, mentioned below, are gone from `qu_protocol.py`. Recording from Qu-Pad on the same drive works. Qu-Pad's own commands are in the Qu-Drive section.
+## DAW transport buttons (reworked 2026-12-22)
+- The header's **DAW** button opens a small non-blocking window (`#transport`) with Rewind, Stop, Play, Record and Fast forward. Server message `{t:'mmc', cmd}`.
+- `daw_midi.py` makes a CoreMIDI virtual source called **Qu-SB Remote** (ctypes, Mac only, fixed unique ID) and sends MIDI Machine Control there: `F0 7F 7F 06 TC F7`, TC = Stop 01 / Play 02 / FF 04 / Rew 05 / Record 06. On other systems `ok` is False and the buttons are greyed out with a note.
+- Used by the user with Logic Pro on the same Mac, from the iPad. In Logic: Project Settings, Synchronization, MIDI, listen to MMC input (saved per project). Logic ignores Pause (09), so that button was removed. Nothing comes back, so the buttons can't show play or record.
+- **MMC sent to the mixer over the network does nothing useful** (that's how the buttons first worked): it doesn't start Qu-Drive (tested 2026-12-21), and it isn't passed on to USB (2026-12-22: a listener on `QU-SB MIDI Out` saw a pan change from the app at once, but none of the six commands).
 
-Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machine Control**: `F0 7F 7F 06 TC F7`, TC = Stop 01 / Play 02 / FF 04 / Rew 05 / Record 06 / Pause 09 (`MMC_TC` + `QuMixer.send_mmc` in `qu_protocol.py`; server message `{t:'mmc',cmd:'play'|'record'|…}`; buttons flash on press). **Caveat (important):** the firmware drives QuDrive via internal `UTH_CMD_USBREC` commands, and I found **no proof incoming MMC reaches them** — MMC on the Qu is primarily the soft-key/on-screen function that sends transport *out* to a DAW. So this reliably drives a **connected DAW** and *may or may not* drive the internal **QuDrive** recorder. There is **no transport status back over MIDI**, so the buttons are one-way (can't light "recording"). **To settle it:** plug a USB drive into the desk, open the USB screen, hit Record in the app, and see if it records — then confirm the feature or relabel it DAW-only.
+## Stopping the app and several devices (2026-12-22)
+- ⏻ on a phone or tablet only disconnects that device (`{t:'bye', remote:true}`, page shows Reconnect); on the computer running the app it quits for everyone. The server decides with `is_local()`, and tells each page in the first `hello` (`local`). Confirmed on the user's iPad.
+- Closing the last browser window on the computer still stops the app for everyone unless started with `--stay`. Offered to keep it alive while a phone is connected; the user hasn't asked for it.
 
 ## Still not mapped
 | ID | Where it appears (values) | Known so far |
@@ -235,7 +244,7 @@ The FX/Ducker switch is `F7 47 47 06 00 <input> 00 <0 FX, 1 Ducker> 00`. Only ch
 
 - **In the app:** a Ducker tab on input channels. `qu_link.py` holds the table (`DUCK_PARAMS`), reads it (`ducker_from_state`) and writes it (`DeskLink.set_duck`); it re-reads the state every 2 s. If any value is out of range the tab is hidden and nothing is written. Server messages: `{t:'duck',ch,id,v}` in, `{t:'duck',v:{ch:{...}}}` out.
 - **Tested:** `duck_cmd` reproduces all 161 captured Qu-Pad commands byte for byte. `tools/ducker_test.py` wrote Depth and Attack on Input 3 on the real desk, read them back and restored them. The UI was tested in `--demo`. The Ducker tab was tested from the browser on the desk (Input 22, every control). **Not yet tested:** whether a stereo-linked pair shares ducker settings; stereo channels (ST 1-3).
-- Capture: `rvictl -s <iPad UDID>`, then `sudo tcpdump -i rvi0 -s 0 -U -w X.pcap host <mixer>`. Apple's tcpdump put a 24-byte pcap header in front of pcapng data, so skip 24 bytes when parsing.
+- Capture: `rvictl -s <iPad UDID>`, then `sudo tcpdump -i rvi0 -s 0 -U -w X.pcap host <mixer>`. **Since 2026-12-22 no password is needed for exactly** `sudo -n /usr/sbin/tcpdump -i rvi0 -s 0 -U -w - host 192.168.0.163` (rule in `/etc/sudoers.d/qu-capture` on the Mac; tested). Save its output to a file, and close the pipe to stop it. Tell the user when a capture starts; a Qu-Pad login during it puts the login code in the file, which must never go into the repo. Apple's tcpdump put a 24-byte pcap header in front of pcapng data, so skip 24 bytes when parsing.
 - Times: v = 17877 + 5957.1 * log10(ms). Defaults: attack 275 ms, hold 200 ms, release 800 ms, threshold -36 dB, depth 20 dB.
 - Trigger source: 0 none (X), 1-32 CH, 33-38 ST1 L..ST3 R, 39-46 FX1-4 returns L/R, 47-50 Mix 1-4, 51-56 Mix 5-10, 57/58 LR Pre L/R, 59/60 LR L/R, 61 L+R Pre, 62 L+R, 63-70 Grp 1-8, 71-74 MTX 1-4, 83/84 PAFL L/R. 75-82 never seen. Entries between the ones checked on screen are filled in by order.
 - `qupad_watch.py` is read-only. `--window N` screenshots the QuickTime mirror window whenever the settings come to rest.
@@ -340,10 +349,12 @@ The plan was to have Claude tap Qu-Pad through WebDriverAgent (Apple's XCUITest 
 Until then, use screen mirroring with the user working Qu-Pad. Sending unknown IDs blind is of little use: Qu-Pad only redraws the screen it's showing, and Claude can't change screens.
 
 ## Next steps
-The ducker, FX presets and settings, tap tempo and Qu-Drive recording and playback are all in the app and tested on the desk.
-1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows.
-2. **Possible features:** USB outputs 19-32 (same command as the track sources).
-3. **Small open points:** the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
+Everything asked for so far is in the app and tested on the desk: ducker, FX presets and settings, tap tempo, spectrum, Qu-Drive (recording, playback, track sources and names), scenes, and DAW buttons.
+1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows; swap drives and see if the track list updates.
+2. **Possible features:** USB outputs 19-32 (same command as the track sources; useful because the user records into Logic over USB); scene recall filters and safes.
+3. **Small open points:** storing over a used scene can't be confirmed from the list; scenes with filters or safes weren't tested; why the mixer answers scene changes to Qu-Pad but not to us; the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
+
+4. **User's own to-dos on the desk:** zero the GEQ bands on Mtx 3-4 (+0.09 dB after a test); clear scene 99 (`Test 1`) if not wanted. Input 2 has a real microphone: gain 60 dB and 48V are the user's settings.
 
 **Safety, as before:**
 - The user has given standing permission to test commands on the mixer (2026-12-21). They said any channel may be used for tests; Input 3 has been used so far.
