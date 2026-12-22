@@ -53,9 +53,9 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 
 ## Stopping it
 - The app **quits by itself a few seconds after you close its browser window on this computer**. Reloading the page doesn't stop it.
-- You can also use the **⏻** button in the top bar.
+- You can also use the **⏻** button in the top bar on this computer. On a phone or tablet, ⏻ only disconnects that device.
 - Phones and tablets don't keep it running and don't stop it: closing the browser on the computer stops the app for everyone.
-  If you want the computer to run it **only for phones and tablets**, with no browser open, start it with `--stay`. Then stop it with ⏻ or Ctrl+C.
+  If you want the computer to run it **only for phones and tablets**, with no browser open, start it with `--stay`. Then stop it with Ctrl+C, or with ⏻ in a browser on the computer.
 - If you start it while it's already running, it just opens the running copy in the browser.
 
 ### Options

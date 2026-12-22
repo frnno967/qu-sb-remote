@@ -313,6 +313,8 @@ def on_client_message(m, client=None):
         rta_ask(client, None if m.get('ch') is None else ch)
     elif t == 'scan':
         start_scan()
+    elif t == 'quit' and client is not None and not is_local(client):
+        send_to(client, {'t': 'bye', 'remote': True})       # a phone or tablet only disconnects itself
     elif t == 'quit':
         print('  Quit requested from the browser.', flush=True)
         broadcast({'t': 'bye'})
@@ -419,7 +421,7 @@ async def websocket_session(reader, writer, key):
     local = is_local(writer)
     if local:
         local_clients.add(writer); local_client_back()
-    send_to(writer, hello())
+    send_to(writer, {**hello(), 'local': local})
     try:
         while True:
             b0, b1 = await reader.readexactly(2)

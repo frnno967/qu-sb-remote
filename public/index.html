@@ -83,8 +83,10 @@
   .dvt span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .btn.quit { padding: 5px 9px; color: var(--dim); }
   .btn.quit:hover { color: var(--mute); border-color: var(--mute); }
-  #stopped { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; z-index: 20; color: var(--dim); line-height: 1.6; }
-  #stopped b { color: var(--text); font-size: 16px; }
+  #stopped[hidden], #left[hidden] { display: none; }
+  #left .btn { margin-top: 12px; }
+  #stopped, #left { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; z-index: 20; color: var(--dim); line-height: 1.6; }
+  #stopped b, #left b { color: var(--text); font-size: 16px; }
   nav .lbl { color: var(--dim); align-self: center; margin-right: 4px; white-space: nowrap; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
   .tab { flex: none; padding: 5px 10px; border-radius: 6px; background: var(--panel2); border: 1px solid transparent; cursor: pointer; white-space: nowrap; }
   .tab.active { border-color: var(--bus, var(--accent)); color: var(--bus, var(--accent)); background: color-mix(in srgb, var(--bus, var(--accent)) 14%, var(--panel2)); }
@@ -291,6 +293,7 @@
 </div>
 <div id="toast"></div>
 <div id="stopped" hidden><div><b>Qu-SB Remote has stopped.</b><br>You can close this window. Start the app again to reconnect.</div></div>
+<div id="left" hidden><div><b>This device is disconnected.</b><br>The app is still running for everyone else.<br><button class="btn" id="rejoin">Reconnect</button></div></div>
 <div id="picker" hidden>
   <div class="dlg">
     <div class="dlg-head">
@@ -420,7 +423,7 @@ const LAYERS = [
 ];
 
 // ---------- state ----------
-let stopped = false;
+let stopped = false, onHost = true;      // onHost: this browser is on the computer running the app
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
 let fx = [], FX_PRESETS = [], FX_TYPES = {};     // what's in each FX unit (empty: not available), and the factory list
 let drive = { on: false };      // the mixer's USB recorder (Qu-Drive)
@@ -443,6 +446,7 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
 function onMsg(m) {
   if (m.t === 'hello') {
+    if ('local' in m) { onHost = m.local; $('#quitBtn').title = onHost ? 'Quit Qu-SB Remote' : 'Disconnect this device'; }
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
     TRACK_SOURCES = m.trackSources || {}; drive = m.drive || { on: false }; driveNames = m.driveNames || {}; drawDrive(); setScenes(m.scenes);
     if (!$('#drive').hidden) send({ t: 'drive', cmd: 'watch' });
@@ -458,7 +462,7 @@ function onMsg(m) {
     if (m.scan) renderScan(m.scan);
     // first visit with no mixer chosen: open the picker and scan straight away
     if (!demo && !m.host && !m.info.connected && !autoOpened) { autoOpened = true; openPicker(true); }
-  } else if (m.t === 'bye') { stopped = true; $('#stopped').hidden = false; ws.close();
+  } else if (m.t === 'bye') { stopped = true; $(m.remote ? '#left' : '#stopped').hidden = false; ws.close();
   } else if (m.t === 'scan') { renderScan(m);
   } else if (m.t === 'upd') {
     const c = state[m.ch]; if (!c) return;
@@ -1605,7 +1609,11 @@ function renderScan(s) {
   }
 }
 $('#mixerBtn').onclick = () => openPicker(false);
-$('#quitBtn').onclick = () => { if (confirm('Quit Qu-SB Remote? Phones and tablets using it will disconnect too. The mixer keeps running as it is.')) send({ t: 'quit' }); };
+$('#quitBtn').onclick = () => {
+  if (confirm(onHost ? 'Quit Qu-SB Remote? Phones and tablets using it will disconnect too. The mixer keeps running as it is.'
+    : 'Disconnect this device? The app and other devices keep working.')) send({ t: 'quit' });
+};
+$('#rejoin').onclick = () => location.reload();
 $('#rescanBtn').onclick = () => send({ t: 'scan' });
 $('#pickClose').onclick = closePicker;
 $('#picker').onclick = (e) => { if (e.target.id === 'picker') closePicker(); };
