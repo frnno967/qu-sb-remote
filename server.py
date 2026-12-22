@@ -22,7 +22,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS, record_levels  # noqa: E402
+from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS, TRACK_SOURCES, record_levels  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DUCK_PARAMS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
 
@@ -151,7 +151,7 @@ def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
-            'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
+            'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
             'proc': {'params': PROC + DUCK_PARAMS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS}
 
@@ -313,7 +313,7 @@ async def meter_pump():
         if r:
             msg['rta'] = r
         if desk.drive['on']:        # levels going to the USB recorder
-            msg['d'] = record_levels(_meter_values, desk.drive['tracks'])
+            msg['d'] = record_levels(_meter_values, desk.drive['tracks'], desk.drive['direct'])
         broadcast(msg)
 
 mixer.on('info', lambda info: broadcast({'t': 'info', 'info': info, 'host': mixer.host}))

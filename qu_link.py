@@ -184,7 +184,8 @@ DRIVE_FIELDS = {'mt_len': 0, 'mt_pos': 4, 'mt_max': 16, 'mt_rec': 20, 'mt_err': 
 # with a slow drive the recorded time stalls (1.3 s seen for stereo, 5.8 s for multitrack).
 DRIVE_HOLD = {'st_rec': 3, 'mt_rec': 9, 'st_pos': 1.5, 'mt_pos': 1.5}
 REC_CMD = {'st': 0x1B, 'mt': 0x13}
-TRACKS_AT, TRACKS = 21657, 18       # state dump: source of each multitrack track (ids: see qu_protocol.record_levels)
+TRACKS_AT, TRACKS = 21657, 18       # state dump: source of each multitrack track (ids: qu_protocol.TRACK_SOURCES)
+DIRECT_AT = 21721                   # ... and whether channels record Insert Sends (0) or Direct Outs (1)
 REC_ARM, REC_START, REC_STOP = 4, 3, 2
 
 
@@ -217,6 +218,7 @@ class DeskLink:
         self._drive_moved = {}          # counter -> when it last went up
         self._drive_seen = 0
         self._tracks = []               # source ids of the multitrack tracks
+        self._direct = False
         self._rec_kind = ''             # recorder that _rec_phase is about
         self._rec_phase = ''            # 'starting' or 'stopping' while we wait for the mixer
         self._rec_task = None
@@ -324,7 +326,7 @@ class DeskLink:
         if time.monotonic() - self._drive_seen < 3 and self._drive_raw:
             r = self._drive_raw
             d = {'on': True, 'playing': self._moving('st_pos') or self._moving('mt_pos'),
-                 'errors': r['mt_err'], 'tracks': self._tracks}
+                 'errors': r['mt_err'], 'tracks': self._tracks, 'direct': self._direct}
             for k in ('st', 'mt'):
                 phase = self._rec_phase if self._rec_kind == k else ''
                 d[k] = {'phase': phase or ('recording' if self._moving(k + '_rec') else 'idle'),
@@ -499,6 +501,7 @@ class DeskLink:
                 elif ty == 0x06:
                     self._set(True, pairs_from_state(payload))
                     self._tracks = list(payload[TRACKS_AT:TRACKS_AT + TRACKS])
+                    self._direct = payload[DIRECT_AT:DIRECT_AT + 1] == b'\x01'
                     if self._drive_want and not self._drive_asked: self._identify()
                     if time.monotonic() - self._fx_set > 0.5:
                         self._set_fx(fx_from_state(payload))

@@ -76,7 +76,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Faders** row: *Main LR* sets channel levels. Any other bus makes the faders set sends to it. The strip on the right is always that bus's master.
 - Pan sliders appear only where pan applies: Main LR and the stereo mixes and groups. Double-click a pan slider to centre it.
 - **Output balance:** the master strips of stereo outputs (Main LR, Mix 5-6 to 9-10, groups and matrix) have the same slider for left/right balance.
-- **Qu-Drive:** opens the recorder panel. Starting takes about 3 seconds while the mixer prepares the drive. Recording carries on in the mixer if you close the panel or the app. Multitrack records inputs straight after the preamp, so mutes, faders and EQ don't affect it, and it needs a fast drive: the panel warns you if the drive can't keep up. The **DAW** buttons are separate and don't control this recorder.
+- **Qu-Drive:** opens the recorder panel. Starting takes about 3 seconds while the mixer prepares the drive. Recording carries on in the mixer if you close the panel or the app. What each track records is set in Qu-Pad (IOPatch, USB Audio). With its CH/ST/Grp source on Insert Sends, inputs are recorded straight after the preamp, so mutes, faders and EQ don't affect them. Multitrack needs a fast drive: the panel warns you if the drive can't keep up. The **DAW** buttons are separate and don't control this recorder.
 - Mutes are always the channel's own mute.
 - **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
   The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.

@@ -396,7 +396,7 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
-    drive = m.drive || { on: false }; drawDrive();
+    TRACK_SOURCES = m.trackSources || {}; drive = m.drive || { on: false }; drawDrive();
     if (!$('#drive').hidden) send({ t: 'drive', cmd: 'watch' });
     fx = m.fx || []; FX_PRESETS = m.fxPresets || []; FX_TYPES = m.fxTypes || {};
     if (m.proc) PROC = m.proc;
@@ -1507,14 +1507,16 @@ function drawDrive() {
   $('#dvNote').hidden = !note; $('#dvNote').textContent = note;
   if (d.on && !$('#drive').hidden) buildDriveMeters();
 }
-// what each multitrack track records: the mixer's own patch (1-32 inputs, 59/60 Main L/R)
-const trackLabel = (id) => id >= 1 && id <= 32 ? ['CH ' + id, (state[0x1F + id] || {}).name || ''] : id === 59 ? ['LR L', ''] : id === 60 ? ['LR R', ''] : ['?', ''];
+// what each multitrack track records: the mixer's own patch
+let TRACK_SOURCES = {};
+const trackLabel = (id) => [TRACK_SOURCES[id] || (id ? '?' : '–'), id >= 1 && id <= 32 ? (state[0x1F + id] || {}).name || '' : ''];
 let driveBars = [], driveBarKey = '';
 function buildDriveMeters() {
-  const labels = [['L', ''], ['R', ''], ...drive.tracks.map(trackLabel)], key = JSON.stringify(labels);
+  const labels = [['L', ''], ['R', ''], ...drive.tracks.map(trackLabel)], key = JSON.stringify([labels, drive.direct]);
   if (key === driveBarKey) return;
   driveBarKey = key; driveBars = [];
   driveRows.forEach(row => { row.querySelector('.dvm').innerHTML = ''; });
+  driveRows[1].title = drive.direct ? 'Channels are recorded from their Direct Outs (set in Qu-Pad: IOPatch, USB Audio)' : 'Channels are recorded from their Insert Sends: before EQ, mute and fader (set in Qu-Pad: IOPatch, USB Audio)';
   labels.forEach(([a, b], n) => {
     const t = document.createElement('div'); t.className = 'dvt';
     const bar = document.createElement('i'), l1 = document.createElement('span'), l2 = document.createElement('span');

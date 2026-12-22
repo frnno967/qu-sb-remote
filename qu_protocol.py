@@ -224,20 +224,38 @@ def rta_bands(values):
     return [max(-90, round(max(values[RTA_BASE_L + k], values[RTA_BASE_R + k]))) for k in range(RTA_N)]
 
 
-def record_levels(values, tracks):
-    """Levels (whole dB) going to Qu-Drive: stereo recorder L, R, then one per multitrack track.
+def _source_meters():
+    """Qu-Drive track source id -> (label, meter value, meter value when set to Direct Outs).
 
-    `tracks` are source ids: 1-32 = input channels, recorded straight after the preamp (checked against
-    Qu-Pad: mute, fader and processing don't matter), 59/60 = Main L/R. Others aren't worked out: None."""
+    Ids checked in Qu-Pad for one of each kind. For inputs the meter with Insert Sends (post-preamp) was
+    checked too; the other meters follow A&H's meter table and haven't been compared with Qu-Pad."""
+    out = {}
+    def block(first, label, start, ins, direct):
+        out[first] = (label, start + ins, start + direct)
+    for n in range(32): block(1 + n, f'CH {n + 1}', n * 10 if n < 24 else 320 + (n - 24) * 10, PRE_METER, 6)
+    for n in range(6): block(33 + n, f'ST {n // 2 + 1} {"LR"[n % 2]}', 240 + n * 10, PRE_METER, 6)
+    for n in range(8): block(39 + n, f'FX {n // 2 + 1} {"LR"[n % 2]}', 718 + n // 2 * 18, 7 + n % 2, 7 + n % 2)
+    for n in range(4): block(47 + n, f'Mix {n + 1}', 400 + n * 10, 5, 5)
+    for n in range(6): block(51 + n, f'Mix {n + 5} {"LR"[n % 2]}', 440 + n * 10, 5, 5)
+    for n, (label, k) in enumerate((('Pre L', 645), ('Pre R', 646), ('LR L', 647), ('LR R', 648), ('L+R Pre', 649), ('L+R', 650))):
+        block(57 + n, label, k, 0, 0)
+    for n in range(8): block(63 + n, f'Grp {n + 1} {"LR"[n % 2]}', 520 + n * 10, 1, 5)
+    for n in range(4): block(71 + n, f'Mtx {n + 1} {"LR"[n % 2]}', 600 + n * 10, 5, 5)
+    for n in range(2): block(75 + n, f'PAFL {"LR"[n]}', 640 + n, 0, 0)
+    return out
+
+
+TRACK_SOURCES = _source_meters()
+
+
+def record_levels(values, tracks, direct=False):
+    """Levels (whole dB) going to Qu-Drive: stereo recorder L, R, then one per multitrack track (None: no source).
+
+    `tracks` are source ids; `direct` = the mixer's CH/ST/Grp source is Direct Outs rather than Insert Sends."""
     def level(k):
         return max(-90, min(30, round(values[k]))) if k < len(values) else -90
-    out = [level(653), level(654)]
-    for t in tracks:
-        if 1 <= t <= 24: out.append(level((t - 1) * 10 + PRE_METER))
-        elif t <= 32 and t: out.append(level(320 + (t - 25) * 10 + PRE_METER))
-        elif t in (59, 60): out.append(level(588 + t))       # Main post-fader, 647 and 648
-        else: out.append(None)
-    return out
+    return [level(653), level(654)] + [level(TRACK_SOURCES[t][2 if direct else 1]) if t in TRACK_SOURCES else None
+                                       for t in tracks]
 
 
 def map_meters(values):
