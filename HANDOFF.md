@@ -68,12 +68,12 @@ Paste this into a new Claude Code session to continue the work.
      - Heartbeat: UDP `7F 25 00 00` to the mixer's UDP port every second, or the mixer closes TCP after ~6 s. The mixer streams meters to the client UDP port (~150 packets/s), which the app leaves unread.
    - Tested on the real desk: linking and unlinking 7+8 worked (user approved). The link state reads back correctly.
    - `qu_link.py` (new): `DeskLink` asyncio class plus a CLI. `server.py` connects it alongside MIDI; the link button uses the desk link (`linkMode: 'desk'`) and falls back to the old app-only link when it can't connect (demo). The app-side copying of fader/gain/mute to the partner stays in place in both modes. README updated.
-   - Server end-to-end check (read-only) reported 1+2 as a desk link; `--demo` falls back to app-only links. **Not yet done:** the user clicking the link button in the app against the real desk.
+   - Server end-to-end check (read-only) reported 1+2 as a desk link; `--demo` falls back to app-only links. The link button itself was later tested on the desk (see "Desk link: status").
 
 5. **Published to GitHub** (2026-12-21): added `.gitignore` (Python cache, `config.json`, probe logs, captures) and pushed to frnno967/qu-sb-remote. `qu_link.py`'s default `--ip` is now the Qu factory default 192.168.1.70; use `--ip 192.168.0.163` for this mixer.
 
 ## Desk link: status
-1. Done (2026-12-21): the link button was tested on the real desk from Ubuntu. Link and unlink work, and 1+2 shows as linked.
+1. Done (2026-12-21): the link button was tested on the real desk from Ubuntu, and again on 21+22: link and unlink work, and linked inputs follow each other.
 2. Done (2026-12-21): moving a fader on a desk-linked pair made the partner jump, because the app and the desk both moved it. The app now copies changes to the partner only for app-only links (`copyTo()` in `public/index.html`); desk links are left to the mixer.
 3. Done (2026-12-21): `mock_mixer.py` simulates the desk link on a second port (hello/UDP heartbeat with the 6 s timeout, state dump with link flags, link/unlink with the echo and F7 notice). Linked inputs follow each other's fader, sends, gain, 48V, trim and mute, and linking copies the left input's settings to the right. `--demo` connects `DeskLink` to it (`desk.port`), with Keys L + Keys R (11+12) linked at start.
 4. Unknowns: the Qu-Pad protocol is undocumented and was only checked on Qu-SB firmware 1.97; other models or firmware may differ (the app then falls back to app-only links).
@@ -102,7 +102,8 @@ The PROC button on a strip opens HPF, gate, PEQ, compressor, delay and (on outpu
 **Tested:**
 - Writing with `QuMixer.set_proc` on the desk: PEQ, HPF frequency, gate, compressor and delay. Each time, Qu-Pad updated live and a fresh snapshot matched the "before" snapshot exactly.
 - The UI against `--demo` with `tools/headless_check.py`.
-- **Not yet tested:** clicking the app's processing screens against the real desk from Ubuntu. Writing polarity and the GEQ from the app's code. Output delay.
+- **From the browser on the real desk (2026-12-21):** every knob, switch and menu on the HPF, Gate, Ducker, PEQ, Comp and Delay screens was changed on Input 22, and three GEQ bands, the GEQ switch and Flat on Mtx 3-4. A restarted app read the same values back from the mixer, and nothing else changed in the state dump. Dragging the dots on the EQ, gate and comp graphs wasn't part of this.
+- **MIDI rounding:** restoring a value over MIDI lands on the nearest of 128 steps, so it can differ slightly from one set in Qu-Pad. The GEQ has no exact 0 dB: 64 is stored as 0x8018, +0.09 dB, so the app's Flat leaves every band 0.09 dB up (PEQ gain 64 is exact). To restore an input exactly, link it to an identical left neighbour and unlink it: the mixer copies the exact values.
 
 ## The official MIDI protocol doc (got it 2026-12-21)
 A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It earlier 403'd to curl but downloads with a browser User-Agent, from the Qu-SB resources page:
@@ -141,7 +142,7 @@ Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machi
 | ID | Where it appears (values) | Known so far |
 |---|---|---|
 | 0x47 | FX send 0x00–0x03, VX 00 | Effect type (see the FX presets section); presets are recalled over the Qu-Pad protocol |
-| 0x48/0x49 | FX send 0x00–0x03, VX = param (14-bit) | FX parameter array (coarse/fine). Raw values real; param labels in firmware but not tied to an index/name map |
+| 0x48/0x49 | FX send 0x00–0x03, VX = param (14-bit) | FX parameter array (coarse/fine). The app uses the Qu-Pad protocol instead, see "FX settings: mapped and in the app" |
 | 0x56 | stereo outputs 0x64–0x6D | **Output Balance** (mapped 2026-12-21 on Mix 5-6): 0 = left, 0x25 = centre, 0x4A = right, like pan. Sent with VX 00 when moved, VX 07 in the sync. In the app as a slider on stereo output masters (write tested on the desk on Mix 5-6 with `QuMixer.set_param`, read back over the Qu-Pad connection). Channel 0x04 also reports 0x56 = 5; meaning unknown |
 
 **Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
@@ -154,7 +155,7 @@ Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machi
 Shipped a per-FX-return dropdown of the firmware's 86-name table, then reverted it after a desk read exposed a wrong mapping: FX1 (`0x47`=21) is **"SMR Verb"** on the desk, which my table called "Delay Vocal 2". "SMR Verb" is **not in the firmware at all** — Qu-Pad generates the user-facing names, so the firmware name tables can't be the `0x47` index. The earlier "confirmation" (matching 0x48/0x49 param counts to engines) was circular and proved nothing (a reverb also has 24 params). The read/write machinery worked, but the names were wrong, so the whole feature came out. **Lesson:** don't trust firmware name tables as the `0x47` map; the real mapping needs the Qu-Pad protocol. The revert restored `0x47` to unmapped (removed from `CH_PARAMS`/`WRITABLE_PARAMS`, `FX_PRESETS` gone, mock seeding gone).
 
 ## Routing controls added (2026-12-21)
-The send (bus) view now has per-strip **Assign** (NRPN 0x55) and **Pre/Post** (0x50) toggles, and the Main LR view has an **LR assign** (0x18) toggle, for source channels (input/stereo/FX-ret). All use the bus's existing send VX (mixes 00–06, groups 08–0B, FX 10–13). Read-back verified against the real desk (read-only): Input 3 reports assign/pre-post for all mixes/groups/FX and LR assign on VX 07; on this desk the mix sends are pre-fader. Writing these to the desk is not yet tested but uses the same NRPN path as the (verified) delay/HPF writes. Mock mixer simulates and links them. Server messages: `{t:'assign',ch,vx,on}`, `{t:'prepost',ch,vx,pre}`; LR assign goes via `{t:'param',id:0x18}`. State dicts: `asn` and `pp` (keyed by send VX), LR assign in `p[0x18]`. **Routing writes verified on the desk** (snapshot→flip→restore, `tools/route_test.py`): assign/pre-post/LR all round-trip.
+The send (bus) view now has per-strip **Assign** (NRPN 0x55) and **Pre/Post** (0x50) toggles, and the Main LR view has an **LR assign** (0x18) toggle, for source channels (input/stereo/FX-ret). All use the bus's existing send VX (mixes 00–06, groups 08–0B, FX 10–13). Read-back verified against the real desk (read-only): Input 3 reports assign/pre-post for all mixes/groups/FX and LR assign on VX 07; on this desk the mix sends are pre-fader. Mock mixer simulates and links them. Server messages: `{t:'assign',ch,vx,on}`, `{t:'prepost',ch,vx,pre}`; LR assign goes via `{t:'param',id:0x18}`. State dicts: `asn` and `pp` (keyed by send VX), LR assign in `p[0x18]`. **Routing writes verified on the desk** (snapshot→flip→restore, `tools/route_test.py`): assign/pre-post/LR all round-trip.
 
 ## DCA / Mute-group assign added (2026-12-21)
 The **DCA & Mute Grp** layer gives each group master an **ASSIGN** button that opens a panel of source channels to toggle membership. DCA = NRPN 0x40, mute group = 0x5C; unlike sends, the **group index and on/off bit are both in VA** (`grp | 0x40` when on), VX = 07. The mixer reports membership as four messages per channel (one per group). State dicts `dca` and `mg` (keyed by group 0-3). Server messages `{t:'dca',ch,grp,on}` / `{t:'mg',...}`, both → `set_group_assign`. **DCA write verified on the desk** (Input 3 into DCA 1, read back, restored). DCA/mute-group membership is kept per-channel (not stereo-linked). Mute-group/DCA *master* mute & level already work via the generic mute/fader on those master strips.
@@ -179,7 +180,7 @@ Each input's gain box has a small button cycling **Local → dSNAKE → USB** (N
 Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit coarse/fine per VX 0–23), and **0x47 = FX type** (values 21/11/53/48 on the 4 units). The doc's "delay tap = VX 05 (L), 07 (R), link = 06" only applies **when the FX is a delay**; for a reverb those VX are other params, so a blind TAP would corrupt it. We have NOT mapped which 0x47 values are delays, so tap tempo is unsafe to ship. The conversion is known: FX time is logarithmic, 14-bit = round(8753 + 2030·log2(ms/100)), clamped 0–16383 (5 ms→0, 100 ms→8753, 1.36 s→16383); send 0x49 (LSB=val&0x7F) then 0x48 (MSB=val>>7) at VX 05 (and 07). **Still blocked (2026-12-21):** we can't reliably tell which FX are delays, because the firmware→name map is wrong (see the FX preset revert). Worse, a desk read of FX1 (`0x47`=21, "SMR Verb" — a reverb) showed its 0x48/0x49 array has **no VX 06/07 at all** and VX 05 = 17.5 ms, so the doc's "VX 05 = Left tap, 07 = Right tap, 06 = link" does **not** hold for that preset — the tap VX is engine-dependent. To ship tap tempo: on a known delay FX, read the whole 0x48/0x49 array, match each VX's ms to what Qu-Pad shows for Delay Left/Right, and identify the tap VX empirically (and whether the engine even exposes a Right tap). The 228014-table approach to "which FX is a delay" is unreliable — determine the engine from Qu-Pad or the Qu-Pad protocol.
 
 - **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
-- **Probably only in the Qu-Pad protocol (TCP 51326):** ducker, FX settings (type/params beyond the delay tap), routing and patching, scenes.
+- **Only in the Qu-Pad protocol (TCP 51326):** the ducker and FX settings (both in the app), and probably routing and patching, and scene names and storing.
 
 ## RTA spectrum overlay on the Main LR EQ — added (2026-12-21)
 A live **31-band (⅓-octave) spectrum** draws behind the PEQ curve on the **Main LR** EQ screen, like the X32's EQ window. **Verified end-to-end on the desk.**
@@ -221,7 +222,7 @@ The ducker is in the Qu-Pad state dump (TCP 51326, `7F 06`), in each input's 192
 The FX/Ducker switch is `F7 47 47 06 00 <input> 00 <0 FX, 1 Ducker> 00`. Only checked for Input 3 (input byte 02).
 
 - **In the app:** a Ducker tab on input channels. `qu_link.py` holds the table (`DUCK_PARAMS`), reads it (`ducker_from_state`) and writes it (`DeskLink.set_duck`); it re-reads the state every 2 s. If any value is out of range the tab is hidden and nothing is written. Server messages: `{t:'duck',ch,id,v}` in, `{t:'duck',v:{ch:{...}}}` out.
-- **Tested:** `duck_cmd` reproduces all 161 captured Qu-Pad commands byte for byte. `tools/ducker_test.py` wrote Depth and Attack on Input 3 on the real desk, read them back and restored them. The UI was tested in `--demo`. **Not yet tested:** clicking the app's Ducker tab against the real desk; whether a stereo-linked pair shares ducker settings; stereo channels (ST 1-3).
+- **Tested:** `duck_cmd` reproduces all 161 captured Qu-Pad commands byte for byte. `tools/ducker_test.py` wrote Depth and Attack on Input 3 on the real desk, read them back and restored them. The UI was tested in `--demo`. The Ducker tab was tested from the browser on the desk (Input 22, every control). **Not yet tested:** whether a stereo-linked pair shares ducker settings; stereo channels (ST 1-3).
 - Capture: `rvictl -s <iPad UDID>`, then `sudo tcpdump -i rvi0 -s 0 -U -w X.pcap host <mixer>`. Apple's tcpdump put a 24-byte pcap header in front of pcapng data, so skip 24 bytes when parsing.
 - Times: v = 17877 + 5957.1 * log10(ms). Defaults: attack 275 ms, hold 200 ms, release 800 ms, threshold -36 dB, depth 20 dB.
 - Trigger source: 0 none (X), 1-32 CH, 33-38 ST1 L..ST3 R, 39-46 FX1-4 returns L/R, 47-50 Mix 1-4, 51-56 Mix 5-10, 57/58 LR Pre L/R, 59/60 LR L/R, 61 L+R Pre, 62 L+R, 63-70 Grp 1-8, 71-74 MTX 1-4, 83/84 PAFL L/R. 75-82 never seen. Entries between the ones checked on screen are filled in by order.
@@ -235,7 +236,7 @@ The FX/Ducker switch is `F7 47 47 06 00 <input> 00 <0 FX, 1 Ducker> 00`. Only ch
 - **Checked:** 23 recalls on FX4, covering every type. Name, type and all parameters matched the table each time; FX4 was put back to ADT Classic with the state identical.
 - **Types** (type: `0x47` value): 0 empty: 0; 2 classic reverb: 11; 3 hall: 16; 4 EMT: 21; 5 room: 26; 7 flanger: 37; 8 chorus: 42; 9 ADT: 48; 10 delay: 53; 12 symphonic: 64; 14 gated verb: 74; 16 phaser: 85.
 - **In the app:** a preset menu on each FX return strip. It asks before loading, since a recall replaces the unit's settings. User library presets aren't listed.
-- **Write test on the desk passed:** `DeskLink.recall_fx` loaded Delay Vocal into FX4, then ADT Classic again; settings matched the stock presets, nothing outside FX4 changed, and the final state was identical. **Not yet tested:** using the menu in the browser against the real desk.
+- **Write test on the desk passed:** `DeskLink.recall_fx` loaded Delay Vocal into FX4, then ADT Classic again; settings matched the stock presets, nothing outside FX4 changed, and the final state was identical. The menu in the browser was also tested on the desk.
 - **FX1 on this desk is an edited EMT 250** (one parameter differs from the preset): recalling the preset loses that.
 
 ## FX tap tempo: mapped and in the app (2026-12-21)
@@ -245,7 +246,7 @@ Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; th
 - **Times:** v = 17876.6 + 5957.07 * log10(ms), the same scale as the ducker. Every time on 35 Qu-Pad screenshots matched (234 ms to 1.17 s). The 5-1360 ms limits come from A&H's MIDI document and weren't checked.
 - **Qu-Pad** sends the gap since the previous tap, without averaging. With Link on it hides the right time; the stored right value is left alone.
 - **In the app:** TAP L / TAP R / L=R on the FX return strip when a delay is loaded. The browser averages up to the last 5 taps, and starts again after a pause of 1.5 s or a clear tempo change.
-- **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
+- **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). The TAP L, TAP R and L=R buttons were also tested from the browser on the desk (FX4: 500 ms and 300 ms taps gave 502 and 301 ms).
 - The same command sets every other FX setting: see the next section.
 
 ## FX settings: mapped and in the app (2026-12-21)
@@ -330,15 +331,10 @@ The plan was to have Claude tap Qu-Pad through WebDriverAgent (Apple's XCUITest 
 Until then, use screen mirroring with the user working Qu-Pad. Sending unknown IDs blind is of little use: Qu-Pad only redraws the screen it's showing, and Claude can't change screens.
 
 ## Next steps
-1. **Qu-Pad protocol (TCP 51326) reverse-engineering — the main remaining frontier.** Everything left that MIDI can't reach lives here. Capture Qu-Pad over USB on the Mac (`rvictl`/`tcpdump` on `rvi0`, as for the desk link) and diff the `7F 06` state dump before/after one change. In priority order:
-   1. **Ducker** (not in MIDI). Done, see "Ducker: mapped and in the app"; left to do is a click-through on the real desk.
-   2. **FX preset names:** done, see "FX presets: mapped and in the app".
-   3. **FX parameter editing:** done, see "FX settings: mapped and in the app".
-2. **Small desk checks still open:**
-   - **MMC transport vs Qu-Drive:** done, it doesn't control it (see the MMC section). Open: does MMC reach a DAW over USB. Qu-Pad's Qu-Drive commands are captured (see the Qu-Drive section).
-   - **Output delay 0–170 ms:** done (2026-12-21). On Mix 1 and Main LR raw 0x7F shows 170.0 ms in Qu-Pad.
-   - **`0x56`:** done, it is Output Balance (see "Still not mapped").
-3. **Candidate features (designed, not started):** auto-PAFL RTA for any channel's EQ (see its section; opt-in, restores prior PAFL state).
+The ducker, FX presets and settings, tap tempo and Qu-Drive recording and playback are all in the app and tested on the desk.
+1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows; find out why the mixer doesn't send us the track names.
+2. **Possible features:** auto-PAFL RTA for any channel's EQ (designed, see its section; opt-in, restores the prior PAFL state); setting track sources / USB routing (reading is done, the commands need a capture); scene names and storing (not investigated).
+3. **Small open points:** does MMC reach a DAW over USB; the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
 
 **Safety, as before:**
 - The user has given standing permission to test commands on the mixer (2026-12-21). They said any channel may be used for tests; Input 3 has been used so far.
