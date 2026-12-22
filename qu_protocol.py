@@ -224,6 +224,22 @@ def rta_bands(values):
     return [max(-90, round(max(values[RTA_BASE_L + k], values[RTA_BASE_R + k]))) for k in range(RTA_N)]
 
 
+def record_levels(values, tracks):
+    """Levels (whole dB) going to Qu-Drive: stereo recorder L, R, then one per multitrack track.
+
+    `tracks` are source ids: 1-32 = input channels, recorded straight after the preamp (checked against
+    Qu-Pad: mute, fader and processing don't matter), 59/60 = Main L/R. Others aren't worked out: None."""
+    def level(k):
+        return max(-90, min(30, round(values[k]))) if k < len(values) else -90
+    out = [level(653), level(654)]
+    for t in tracks:
+        if 1 <= t <= 24: out.append(level((t - 1) * 10 + PRE_METER))
+        elif t <= 32 and t: out.append(level(320 + (t - 25) * 10 + PRE_METER))
+        elif t in (59, 60): out.append(level(588 + t))       # Main post-fader, 647 and 648
+        else: out.append(None)
+    return out
+
+
 def map_meters(values):
     """dB value list -> {ch: (left, right, preamp)}. Stereo: L block (10) then R block (10)."""
     out, pos, n = {}, 0, len(values)
@@ -489,6 +505,7 @@ class QuMixer:
                 self.meters_on()
         elif cmd == 0x13 and self.box in (3, 4, 5):
             vals = meter_values(s[10:-1])
+            self._emit('meter_values', vals)
             self._emit('meters', map_meters(vals))
             self._emit('rta', rta_bands(vals))
         elif cmd == 0x02 and len(s) >= 12:

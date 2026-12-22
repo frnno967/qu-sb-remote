@@ -53,6 +53,16 @@
   .drow b { min-width: 90px; }
   .drow .dst { flex: 1; min-width: 150px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .drow .dst.on { color: #ff5b5b; font-weight: 700; }
+  #drive .dlg { width: min(900px, 100%); overflow-y: auto; }
+  .drec { color: #ff5b5b; }
+  .dvm { flex-basis: 100%; display: flex; gap: 4px; }
+  .dvt { flex: 1 1 0; min-width: 0; max-width: 44px; text-align: center; font-size: 10px; color: var(--dim); }
+  /* -30 to +18 dB, like Qu-Pad's; the dark line is 0 dB */
+  .dvt i { display: block; position: relative; height: 110px; width: 10px; margin: 0 auto 4px; border-radius: 2px; overflow: hidden;
+    background: linear-gradient(to top, #2fd36b 60%, #e6c229 66%, #e6c229 80%, #ff4b3e 88%); }
+  .dvt i::before { content: ''; position: absolute; inset: 0 0 auto 0; height: var(--off, 100%); background: rgba(12,14,16,.82); }
+  .dvt i::after { content: ''; position: absolute; left: 0; right: 0; top: 37.5%; height: 1px; background: #000; }
+  .dvt span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .btn.quit { padding: 5px 9px; color: var(--dim); }
   .btn.quit:hover { color: var(--mute); border-color: var(--mute); }
   #stopped { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; z-index: 20; color: var(--dim); line-height: 1.6; }
@@ -300,10 +310,12 @@
       <div class="grow"></div>
       <button class="x" id="driveClose" title="Close">✕</button>
     </div>
-    <div class="drow"><b>Stereo</b><span class="dst" id="dvStereo"></span>
-      <button class="btn" id="dvRec" style="color:#ff5b5b">● Record</button>
-      <button class="btn" id="dvStop">■ Stop</button></div>
-    <div class="drow"><b>Multitrack</b><span class="dst" id="dvMulti"></span><span class="pk-sub">Use Qu-Pad to record</span></div>
+    <div class="drow" data-kind="st"><b>Stereo</b><span class="dst"></span>
+      <button class="btn drec">● Record</button><button class="btn dstop">■ Stop</button>
+      <div class="dvm"></div></div>
+    <div class="drow" data-kind="mt"><b>Multitrack</b><span class="dst"></span>
+      <button class="btn drec">● Record</button><button class="btn dstop">■ Stop</button>
+      <div class="dvm"></div></div>
     <div class="pnote" id="dvNote" style="margin-bottom:14px" hidden></div>
   </div>
 </div>
@@ -428,6 +440,7 @@ function onMsg(m) {
   } else if (m.t === 'm') {
     const v = m.v;
     for (let i = 0; i < CH.length; i++) { const f = meterUi[CH[i].ch]; if (f) for (const fn of f) fn(v[3 * i], v[3 * i + 1], v[3 * i + 2]); }
+    if (m.d) driveLevels(m.d);
     if (m.rta) { rtaData = m.rta; if (rtaSink) rtaSink(m.rta); }
   } else if (m.t === 'info') {
     setHost(m.host); setInfo(m.info);
@@ -1473,25 +1486,55 @@ $('#picker').onclick = (e) => { if (e.target.id === 'picker') closePicker(); };
 
 // ---------- Qu-Drive ----------
 const hms = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+const driveRows = [...document.querySelectorAll('#drive .drow')];
 function drawDrive() {
-  const d = drive, rec = d.phase === 'recording' || d.phase === 'stopping';
-  $('#driveBtn').classList.toggle('on', !!(rec || d.mt));
-  $('#driveBtn').textContent = rec ? '● ' + hms(d.secs) : d.mt ? '● ' + hms(d.mtSecs) : 'Qu-Drive';
-  const text = { idle: 'Ready', starting: 'Starting…', recording: '● Recording ', stopping: 'Stopping… ' }[d.phase];
-  $('#dvStereo').textContent = !d.on ? (d.error ? 'Not available' : 'Connecting…') : rec ? `${text}${hms(d.secs)} of ${hms(d.max)}` : text;
-  $('#dvStereo').classList.toggle('on', rec);
-  $('#dvMulti').textContent = !d.on ? '' : d.mt ? '● Recording ' + hms(d.mtSecs) : 'Not recording';
-  $('#dvMulti').classList.toggle('on', !!d.mt);
-  $('#dvRec').disabled = !(d.on && d.phase === 'idle' && !d.mt && !d.playing);
-  $('#dvStop').disabled = !(d.on && (d.phase === 'recording' || d.phase === 'starting'));
-  const note = d.error || (d.playing && !rec ? 'A track is playing. Stop it before recording.' : '');
+  const d = drive, busy = (r) => r && (r.phase === 'recording' || r.phase === 'stopping');
+  const run = [d.st, d.mt].find(busy);
+  $('#driveBtn').classList.toggle('on', !!run);
+  $('#driveBtn').textContent = run ? '● ' + hms(run.secs) : 'Qu-Drive';
+  const free = d.on && !d.playing && d.st.phase === 'idle' && d.mt.phase === 'idle';
+  for (const row of driveRows) {
+    const r = d[row.dataset.kind], el = row.querySelector('.dst');
+    el.textContent = !d.on ? (d.error ? 'Not available' : 'Connecting…')
+      : busy(r) ? `${r.phase === 'stopping' ? 'Saving…' : '● Recording'} ${hms(r.secs)}${r.max ? ' of ' + hms(r.max) : ''}`
+      : r.phase === 'starting' ? 'Starting…' : 'Ready';
+    el.classList.toggle('on', !!busy(r));
+    row.querySelector('.drec').disabled = !free;
+    row.querySelector('.dstop').disabled = !(d.on && (r.phase === 'recording' || r.phase === 'starting'));
+  }
+  const slow = d.on && d.errors && busy(d.mt) ? `The USB drive isn't keeping up (errors: ${d.errors}). The recording may have gaps. Use a faster drive.` : '';
+  const note = d.error || slow || (d.playing && !run ? 'A track is playing. Stop it before recording.' : '');
   $('#dvNote').hidden = !note; $('#dvNote').textContent = note;
+  if (d.on && !$('#drive').hidden) buildDriveMeters();
+}
+// what each multitrack track records: the mixer's own patch (1-32 inputs, 59/60 Main L/R)
+const trackLabel = (id) => id >= 1 && id <= 32 ? ['CH ' + id, (state[0x1F + id] || {}).name || ''] : id === 59 ? ['LR L', ''] : id === 60 ? ['LR R', ''] : ['?', ''];
+let driveBars = [], driveBarKey = '';
+function buildDriveMeters() {
+  const labels = [['L', ''], ['R', ''], ...drive.tracks.map(trackLabel)], key = JSON.stringify(labels);
+  if (key === driveBarKey) return;
+  driveBarKey = key; driveBars = [];
+  driveRows.forEach(row => { row.querySelector('.dvm').innerHTML = ''; });
+  labels.forEach(([a, b], n) => {
+    const t = document.createElement('div'); t.className = 'dvt';
+    const bar = document.createElement('i'), l1 = document.createElement('span'), l2 = document.createElement('span');
+    l1.textContent = a; l2.textContent = b; t.title = `${n < 2 ? 'Stereo recording' : 'Track ' + (n - 1)}: ${a} ${b}`;
+    t.append(bar, l1, l2);
+    driveRows[n < 2 ? 0 : 1].querySelector('.dvm').appendChild(t); driveBars.push(bar);
+  });
+}
+function driveLevels(v) {
+  if ($('#drive').hidden) return;
+  v.forEach((db, n) => { if (driveBars[n]) driveBars[n].style.setProperty('--off', Math.max(0, Math.min(100, (18 - (db ?? -90)) / 48 * 100)) + '%'); });
 }
 $('#driveBtn').onclick = () => { $('#drive').hidden = false; drawDrive(); send({ t: 'drive', cmd: 'watch' }); };
 $('#driveClose').onclick = () => { $('#drive').hidden = true; };
 $('#drive').onclick = (e) => { if (e.target === $('#drive')) $('#drive').hidden = true; };
-$('#dvRec').onclick = () => send({ t: 'drive', cmd: 'record' });
-$('#dvStop').onclick = () => send({ t: 'drive', cmd: 'stop' });
+for (const row of driveRows) {
+  const kind = row.dataset.kind;
+  row.querySelector('.drec').onclick = () => send({ t: 'drive', cmd: 'record', kind });
+  row.querySelector('.dstop').onclick = () => send({ t: 'drive', cmd: 'stop', kind });
+}
 
 // ---------- header controls ----------
 $('#connectBtn').onclick = () => { const h = $('#host').value.trim(); if (h) chooseMixer(h); };

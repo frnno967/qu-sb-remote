@@ -7,7 +7,7 @@ import time
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
-from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word
+from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word, REC_CMD, TRACKS_AT, TRACKS
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
@@ -106,9 +106,9 @@ def _meter_block(st, ds, t):
                 block = [-90, lv, lv, lv, lv, -90 if st[ch]['mute'] else lv, lv, -90, 0, 0]
             vals += block if size == 10 else block + block     # stereo: L block then R block
     # Stereo Monitor block (16 values, 640-655) then RTA L (656-686) and RTA R (687-717),
-    # so --demo exercises the EQ-screen RTA overlay. Monitor values are cosmetic (app ignores them).
+    # so --demo exercises the EQ-screen RTA overlay. The recorder panel reads Main L/R from the monitor block.
     main = -12 + lvl(st[0x67]['fader'])
-    vals += [main] * 16
+    vals += [main + 4 * math.sin(t * 2.1 + k % 2) for k in range(16)]
     for side in range(2):
         for k in range(31):
             db = -82 + 26 * math.exp(-((k - 8) ** 2) / 40) + 10 * max(0, 1 - abs(k - 19) / 19) \
@@ -265,7 +265,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for t in tasks: t.cancel()
             writer.close()
 
-    # ---- Qu-Pad protocol, desk links, ducker, FX presets and stereo recorder only (see qu_link.py for the message formats) ----
+    # ---- Qu-Pad protocol, desk links, ducker, FX presets and recorders only (see qu_link.py for the message formats) ----
     link_writers = set()
     last_heartbeat = [time.monotonic()]
 
@@ -284,19 +284,36 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     fx_params = [dict(delay_defaults) for _ in fx]
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
-    # Qu-Drive's stereo recorder: arm, start, stop, and the sample counters sent to identified clients
-    rec = {'armed': False, 'since': None, 'count': 0}
+    # Qu-Drive's recorders, and the sample counters sent to identified clients. A multitrack track is already
+    # there, so (as on the desk) a multitrack start without arming plays it.
+    rec = {k: {'armed': False, 'since': None, 'count': 0} for k in ('st', 'mt')}
+    track = {'num': 0, 'len': 21 * 48000, 'play': None}
 
-    def set_rec(v):
-        if rec['since']: rec['count'] = int((time.monotonic() - rec['since']) * 48000)
-        if v == 4 and not rec['since']: rec.update(armed=True, count=0)
-        elif v == 3 and rec['armed']: rec.update(armed=False, since=time.monotonic())
-        elif v == 2: rec.update(armed=False, since=None)
+    def rec_count(r):
+        return int((time.monotonic() - r['since']) * 48000) if r['since'] else r['count']
+
+    def set_rec(kind, v):
+        r = rec[kind]
+        if v == 4 and not r['since'] and not r['armed']:
+            r.update(armed=True, count=0)
+            if kind == 'mt': track['num'] += 1; track['play'] = None
+        elif v == 3 and r['armed']:
+            r.update(armed=False, since=time.monotonic())
+        elif v == 3 and kind == 'mt' and not r['since']:
+            track['play'] = time.monotonic()
+        elif v == 2:
+            if kind == 'mt':
+                track['play'] = None
+                if r['armed']: track['num'] -= 1
+                elif r['since']: track['len'] = rec_count(r)
+            r.update(armed=False, count=rec_count(r), since=None)
 
     def drive_counters():
         d = bytearray(89)
-        n = int((time.monotonic() - rec['since']) * 48000) if rec['since'] else rec['count']
-        for at, v in ((53, 0x2AAA8000), (57, n), (61, 48000)): d[at:at + 4] = v.to_bytes(4, 'little')
+        pos = int((time.monotonic() - track['play']) * 48000) if track['play'] else 0
+        for at, v in ((0, track['len']), (4, pos), (16, 0x110F0000 if rec['mt']['since'] else 0), (20, rec_count(rec['mt'])),
+                      (32, track['num']), (53, 0x2AAA8000), (57, rec_count(rec['st'])), (61, 48000)):
+            d[at:at + 4] = v.to_bytes(4, 'little')
         return link_msg(0x27, bytes(d))
 
     async def send_counters(addr):
@@ -306,7 +323,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
 
     def set_f7(m):
         if m[1] == 0x46:
-            if m[3] == 0x1B: set_rec(int.from_bytes(m[5:9], 'little'))
+            kind = {c: k for k, c in REC_CMD.items()}.get(m[3])
+            if kind: set_rec(kind, int.from_bytes(m[5:9], 'little'))
             return
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')
@@ -321,7 +339,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
         if off == 36 and duck[inp][36]: duck[inp].update(duck_defaults)     # Gang resets these, as the desk does
 
     def state_dump():
-        d = bytearray(FX_AT + 4 * FX_REC)          # header, one record per input, ..., FX units
+        d = bytearray(25888)                        # header, one record per input, ..., FX units, ...
         for n, preset in enumerate(fx):
             name, kind = FX_PRESETS[preset]
             at = FX_AT + n * FX_REC
@@ -333,6 +351,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for off, v in duck[i].items():
                 d[REC * (i + 1) + off:REC * (i + 1) + off + (2 if off in duck_defaults else 1)] = v.to_bytes(2 if off in duck_defaults else 1, 'little')
             if (i & ~1) in links: d[REC + i * REC] = 1
+        d[TRACKS_AT:TRACKS_AT + TRACKS] = bytes([*range(1, 17), 59, 60])      # inputs 1-16, Main L/R
         return bytes(d)
 
     def set_link(first, on):

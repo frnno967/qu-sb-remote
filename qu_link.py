@@ -24,8 +24,9 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
     7F 04 00 01               identify: the mixer replies 7F 01 and starts sending the Qu-Drive counters
                               (UDP 7F 27). It allows few identified clients and closes extra ones, so
                               this is only sent once someone opens the Qu-Drive panel
-    F7 46 46 1B 00 <value LE32>
-                              stereo recorder: 4 arm, 3 start, 2 stop. We get no reply; watch the counters
+    F7 46 46 <1B|13> 00 <value LE32>
+                              stereo (1B) or multitrack (13) recorder: 4 arm, 3 start, 2 stop. For multitrack
+                              3 is also play/pause. We get no reply; watch the counters
   UDP: the client sends 7F 25 00 00 to the mixer's UDP port every second, or the mixer closes the
   TCP connection after about 6 s. The mixer streams meters to the client's UDP port; we ignore them.
 
@@ -177,12 +178,18 @@ def fx_from_state(state):
 
 DRIVE_RATE = 48000      # the Qu-Drive counters are in samples
 # byte offsets in the 7F 27 payload, all LE32
-DRIVE_FIELDS = {'mt_pos': 4, 'mt_rec': 20, 'st_pos': 38, 'st_max': 53, 'st_rec': 57, 'st_rate': 61}
+DRIVE_FIELDS = {'mt_len': 0, 'mt_pos': 4, 'mt_max': 16, 'mt_rec': 20, 'mt_err': 28, 'mt_num': 32,
+                'st_pos': 38, 'st_max': 53, 'st_rec': 57, 'st_rate': 61}
+# Counters that show something is running, and how long each may stand still before we take it as stopped:
+# with a slow drive the recorded time stalls (1.3 s seen for stereo, 5.8 s for multitrack).
+DRIVE_HOLD = {'st_rec': 3, 'mt_rec': 9, 'st_pos': 1.5, 'mt_pos': 1.5}
+REC_CMD = {'st': 0x1B, 'mt': 0x13}
+TRACKS_AT, TRACKS = 21657, 18       # state dump: source of each multitrack track (ids: see qu_protocol.record_levels)
 REC_ARM, REC_START, REC_STOP = 4, 3, 2
 
 
-def rec_cmd(value):
-    return struct.pack('<BBBBBI', 0xF7, 0x46, 0x46, 0x1B, 0, value)
+def rec_cmd(kind, value):
+    return struct.pack('<BBBBBI', 0xF7, 0x46, 0x46, REC_CMD[kind], 0, value)
 
 
 class _Udp(asyncio.DatagramProtocol):
@@ -209,6 +216,8 @@ class DeskLink:
         self._drive_raw = {}
         self._drive_moved = {}          # counter -> when it last went up
         self._drive_seen = 0
+        self._tracks = []               # source ids of the multitrack tracks
+        self._rec_kind = ''             # recorder that _rec_phase is about
         self._rec_phase = ''            # 'starting' or 'stopping' while we wait for the mixer
         self._rec_task = None
         self.host = ''
@@ -296,44 +305,48 @@ class DeskLink:
         self._writer.write(msg(0x04, b'\x00\x01'))
 
     def _moving(self, field):
-        return time.monotonic() - self._drive_moved.get(field, -9) < 0.7
+        return time.monotonic() - self._drive_moved.get(field, -99) < DRIVE_HOLD[field]
 
     def _on_udp(self, data):
         if data[:2] != b'\x7f\x27' or len(data) < 4 + 65: return
         raw = {k: struct.unpack_from('<I', data, 4 + at)[0] for k, at in DRIVE_FIELDS.items()}
-        now = time.monotonic()
-        for k, v in raw.items():
-            if self._drive_raw and v > self._drive_raw[k]: self._drive_moved[k] = now
+        now, was = time.monotonic(), self._drive_raw
+        for k in DRIVE_HOLD:
+            if was and raw[k] > was[k]: self._drive_moved[k] = now
+        if was and raw['mt_len'] != was['mt_len']: self._drive_moved.pop('mt_rec', None)     # recording saved
         self._drive_raw, self._drive_seen = raw, now
         self._show_drive()
 
     def _show_drive(self):
-        """Publish {on, phase, secs, max, mt, mtSecs, playing, error}; `on` = the mixer is sending counters."""
+        """Publish the recorder's state. `on` = the mixer is sending counters; then `st` and `mt` are
+        {phase, secs, max} for each recorder (idle, starting, recording, stopping)."""
+        d = {'on': False}
         if time.monotonic() - self._drive_seen < 3 and self._drive_raw:
             r = self._drive_raw
-            d = {'on': True, 'phase': self._rec_phase or ('recording' if self._moving('st_rec') else 'idle'),
-                 'secs': r['st_rec'] // DRIVE_RATE, 'max': r['st_max'] // DRIVE_RATE,
-                 'mt': self._moving('mt_rec'), 'mtSecs': r['mt_rec'] // DRIVE_RATE,
-                 'playing': self._moving('st_pos') or self._moving('mt_pos')}
-        else:
-            d = {'on': False}
+            d = {'on': True, 'playing': self._moving('st_pos') or self._moving('mt_pos'),
+                 'errors': r['mt_err'], 'tracks': self._tracks}
+            for k in ('st', 'mt'):
+                phase = self._rec_phase if self._rec_kind == k else ''
+                d[k] = {'phase': phase or ('recording' if self._moving(k + '_rec') else 'idle'),
+                        'secs': r[k + '_rec'] // DRIVE_RATE, 'max': r[k + '_max'] // DRIVE_RATE}
         d['error'] = self._drive_error
         if d != self.drive:
             self.drive = d
             self.on_drive()
 
-    def record(self, on):
-        """Start or stop a stereo recording on the USB drive. False if it can't be done now."""
+    def record(self, kind, on):
+        """Start or stop a stereo ('st') or multitrack ('mt') recording on the USB drive.
+        False if it can't be done now."""
         d = self.drive
-        if not (self.connected and self._writer and d['on']): return False
+        if kind not in REC_CMD or not (self.connected and self._writer and d['on']): return False
         if on:
-            if d['phase'] != 'idle' or d['mt'] or d['playing']: return False
-        elif d['phase'] not in ('starting', 'recording'):
+            if d['playing'] or d['st']['phase'] != 'idle' or d['mt']['phase'] != 'idle': return False
+        elif d[kind]['phase'] not in ('starting', 'recording'):
             return False
         if self._rec_task: self._rec_task.cancel()
         self._drive_error = ''
-        self._rec_phase = 'starting' if on else 'stopping'
-        self._rec_task = asyncio.ensure_future(self._start_rec() if on else self._stop_rec())
+        self._rec_kind, self._rec_phase = kind, 'starting' if on else 'stopping'
+        self._rec_task = asyncio.ensure_future(self._start_rec(kind) if on else self._stop_rec(kind))
         self._show_drive()
         return True
 
@@ -341,25 +354,45 @@ class DeskLink:
         end = time.monotonic() + seconds
         while not test():
             if time.monotonic() > end: return False
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.02)
         return True
 
-    async def _start_rec(self):
-        # the mixer doesn't tell us when it's armed: a freshly inserted drive took 2.1 s, later ones 0.1 s
-        self._writer.write(rec_cmd(REC_ARM))
-        await asyncio.sleep(2.2)
-        await self._until(lambda: self._drive_raw.get('st_rate'), 6)
-        self._writer.write(rec_cmd(REC_START))
-        if not await self._until(lambda: self._moving('st_rec'), 4):
-            self._writer.write(rec_cmd(REC_STOP))       # don't leave it armed, or starting late
-            self._drive_error = "Recording didn't start. Is a USB drive plugged into the mixer?"
+    async def _arm(self, kind):
+        """Arm a recorder. The mixer doesn't tell us directly when that's done."""
+        raw = lambda k: self._drive_raw.get(k, 0)
+        number = raw('mt_num')
+        self._writer.write(rec_cmd(kind, REC_ARM))
+        if kind == 'st':
+            await asyncio.sleep(2.2)        # a freshly inserted drive took 2.1 s, later ones 0.1 s
+            await self._until(lambda: raw('st_rate'), 6)
+            return True
+        # Multitrack's start command is also Play/Pause, so be sure before sending it: arming adds a track
+        # (the newest track's number goes up), except for the first one on a drive, when nothing can play.
+        if await self._until(lambda: raw('mt_num') > number, 8):
+            await asyncio.sleep(0.3)
+            return True
+        return raw('mt_len') == 0
+
+    async def _start_rec(self, kind):
+        problem = "Recording didn't start. Is a USB drive plugged into the mixer?"
+        if await self._arm(kind):
+            count, pos = self._drive_raw.get(kind + '_rec', 0), self._drive_raw.get('mt_pos', 0)
+            going = lambda: self._drive_raw.get(kind + '_rec', 0) > count
+            played = lambda: kind == 'mt' and self._drive_raw.get('mt_pos', 0) > pos
+            self._writer.write(rec_cmd(kind, REC_START))
+            await self._until(lambda: going() or played(), 8)
+            if going() and not played(): problem = ''
+        if problem:
+            self._writer.write(rec_cmd(kind, REC_STOP))       # don't leave it armed, playing or starting late
+            self._drive_error = problem
         self._rec_phase = ''
         self._show_drive()
 
-    async def _stop_rec(self):
-        self._writer.write(rec_cmd(REC_STOP))
+    async def _stop_rec(self, kind):
+        # sent once: saving a multitrack recording took 8 s on a slow drive
+        self._writer.write(rec_cmd(kind, REC_STOP))
         await asyncio.sleep(1)
-        if not await self._until(lambda: not self._moving('st_rec'), 12):
+        if not await self._until(lambda: not self._moving(kind + '_rec'), 30):
             self._drive_error = 'The mixer is still recording. Try Stop again.'
         self._rec_phase = ''
         self._show_drive()
@@ -465,6 +498,7 @@ class DeskLink:
                     self._drive_ok = True
                 elif ty == 0x06:
                     self._set(True, pairs_from_state(payload))
+                    self._tracks = list(payload[TRACKS_AT:TRACKS_AT + TRACKS])
                     if self._drive_want and not self._drive_asked: self._identify()
                     if time.monotonic() - self._fx_set > 0.5:
                         self._set_fx(fx_from_state(payload))

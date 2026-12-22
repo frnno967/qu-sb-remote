@@ -22,7 +22,7 @@ import webbrowser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS  # noqa: E402
+from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS, record_levels  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DUCK_PARAMS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
 
@@ -219,9 +219,9 @@ def on_client_message(m):
         desk.set_tap(int(m.get('n', -1)), m.get('side'), float(m.get('ms', 0)))
     elif t == 'taplink':
         desk.set_tap_link(int(m.get('n', -1)), bool(m.get('on')))
-    elif t == 'drive':          # open the Qu-Drive panel, or start/stop a stereo recording
+    elif t == 'drive':          # open the Qu-Drive panel, or start/stop a recording
         if m.get('cmd') == 'watch': desk.watch_drive()
-        elif m.get('cmd') in ('record', 'stop'): desk.record(m['cmd'] == 'record')
+        elif m.get('cmd') in ('record', 'stop'): desk.record(m.get('kind'), m['cmd'] == 'record')
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app
@@ -290,6 +290,11 @@ def _on_rta(r):
     _latest_rta = r
 mixer.on('meters', _on_meters)
 mixer.on('rta', _on_rta)
+_meter_values = []
+def _on_values(v):
+    global _meter_values
+    _meter_values = v
+mixer.on('meter_values', _on_values)
 _CH_ORDER = [c['ch'] for c in CHANNELS]
 
 
@@ -307,6 +312,8 @@ async def meter_pump():
         msg = {'t': 'm', 'v': flat}
         if r:
             msg['rta'] = r
+        if desk.drive['on']:        # levels going to the USB recorder
+            msg['d'] = record_levels(_meter_values, desk.drive['tracks'])
         broadcast(msg)
 
 mixer.on('info', lambda info: broadcast({'t': 'info', 'info': info, 'host': mixer.host}))

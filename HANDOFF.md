@@ -248,7 +248,7 @@ Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; th
 - **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
 - The same command should set any other FX parameter; their labels and scales aren't mapped.
 
-## Qu-Drive (USB recorder): stereo recording in the app (2026-12-21)
+## Qu-Drive (USB recorder): recording and level meters in the app (2026-12-21)
 Captured from Qu-Pad while recording and playing back on a real drive. Recording is **two steps**: arm, then start.
 
 **Commands** (TCP 51326, 9 bytes): `F7 46 46 <cmd> 00 <value LE32>`
@@ -273,7 +273,11 @@ Captured from Qu-Pad while recording and playing back on a real drive. Recording
 - **In the app:** the Qu-Drive button opens a panel with stereo Record/Stop, elapsed time and multitrack status (`DeskLink.record`, `watch_drive`, `drive` in `qu_link.py`). Tested on the desk from the browser panel: it recorded about 5 s, Qu-Pad showed `QU-ST004.WAV` recording, Stop worked, and the state dump was unchanged.
 - **No user login is needed.** Our connection gets no `F7 FF 46` replies, so the app goes by the counters: arm, wait 2.2 s (a freshly inserted drive took 2.1 s to arm), start, then check that the recorded count goes up. If it doesn't, it sends Stop and reports an error.
 - Offset 53 is the longest stereo recording (14,912 s, 4:08:32, on the test drive) and 61 its sample rate, 0 until the drive has first been armed.
-- **Multitrack recording is left to Qu-Pad on purpose.** Its start command is also Play/Pause, and nothing our connection receives reliably shows that it's armed, so a failed arm could play a track into the PA.
+- **Multitrack recording:** its start command (3) is also Play/Pause, so Start is only sent once arming is certain, or a loaded track could play into the PA. Offset **32** is the newest track's number: arming adds one, cancelling takes it away. The very first track on a drive is number 0, so nothing changes, but then no track is loaded (length 0) and nothing can play. If the playback position moves after Start, the app sends Stop. Offset 28 counts drive errors.
+- **The recorded counters stall on a slow drive** (1.3 s for stereo, 5.8 s for multitrack), so the app waits 3 s and 9 s without movement before it calls a recording stopped (`DRIVE_HOLD`). For multitrack, a change of track length also means it has been saved.
+- **Level meters** come from the normal MIDI meter block (Qu-Pad's UDP `7F 23` + `7F 24` are the same 790 values): 653/654 = stereo recorder L/R, 647/648 = Main L/R post-fader. A multitrack track fed by an input records it **post-preamp** (block value 0), checked on the desk: with Input 1 muted, Qu-Pad's bar stayed and matched that value.
+- **What each track records** is in the state dump: 18 bytes from offset 21657, one source id per track. 1-32 = inputs, 59/60 = Main L/R; other ids aren't worked out and show as "?" without a level.
+- Desk tests: multitrack recorded from our script (`QU-MT002`) and from the browser panel (`QU-MT003`), tracks and levels as on Qu-Pad, state dump unchanged each time.
 - Not tested on the desk: recording with no drive or a full one, and following a recording started from Qu-Pad. Both work or fail cleanly on simulated mixers.
 - The ducker, FX and tap commands work without any of this.
 - With Qu-Pad and one of our connections identified, the mixer closed another of ours as soon as it sent the identify request. The app sends it on one connection, and if refused it reconnects without it and says so in the panel.
