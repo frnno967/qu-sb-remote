@@ -48,6 +48,11 @@
   nav::-webkit-scrollbar { display: none; }
   nav .sep { flex: none; width: 1px; align-self: stretch; background: var(--line); margin: 2px 4px; }
   @media (min-width: 701px) { nav { flex-wrap: wrap; row-gap: 6px; } }
+  #driveBtn.on { background: #d23030; border-color: #d23030; color: #fff; font-variant-numeric: tabular-nums; }
+  .drow { display: flex; align-items: center; gap: 12px; padding: 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .drow b { min-width: 90px; }
+  .drow .dst { flex: 1; min-width: 150px; color: var(--dim); font-variant-numeric: tabular-nums; }
+  .drow .dst.on { color: #ff5b5b; font-weight: 700; }
   .btn.quit { padding: 5px 9px; color: var(--dim); }
   .btn.quit:hover { color: var(--mute); border-color: var(--mute); }
   #stopped { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; z-index: 20; color: var(--dim); line-height: 1.6; }
@@ -158,7 +163,7 @@
   .rtog.pp.on { background: #6aa0ff; border-color: #6aa0ff; }
   .strip.unassigned .fader { opacity: .38; }
 
-  #proc, #assign { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  #proc, #assign, #drive { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
   .adlg { width: min(720px, 100%); max-height: 86vh; }
   .agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; padding: 12px 14px; overflow: auto; }
   .actog { padding: 9px 4px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); cursor: pointer; font-size: 11px; font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -187,6 +192,7 @@
   .ro .knob, .ro.knob { cursor: not-allowed; }
   .ptg { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); font-weight: 700; font-size: 11px; cursor: pointer; }
   .ptg.on { background: var(--ok); border-color: var(--ok); color: #002611; }
+  .btn:disabled { cursor: not-allowed; opacity: .45; }
   .ptg:disabled, .seg button:disabled { cursor: not-allowed; opacity: .75; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .seg button { border: 0; border-right: 1px solid var(--line); background: var(--bg); color: var(--dim); padding: 5px 9px; font-size: 11px; cursor: pointer; }
@@ -232,6 +238,7 @@
       <input id="sceneNum" class="num" type="number" min="1" max="100" value="1">
       <button class="btn" id="sceneBtn">Recall</button>
     </div>
+    <button class="btn" id="driveBtn" title="Record on the USB drive plugged into the mixer (Qu-Drive)">Qu-Drive</button>
     <div class="field" id="transport" title="Sends MIDI Machine Control (MMC), meant for recording software (a DAW) connected to the mixer. It does not control the mixer's own USB recorder (Qu-Drive). One-way: the buttons can't show whether anything is playing or recording.">
       <span style="color:var(--dim)">DAW</span>
       <button class="btn tbtn" data-mmc="rew" title="Rewind">⏮</button>
@@ -283,6 +290,21 @@
     <div class="ptabs" id="procTabs"></div>
     <div class="pnote" id="procNote" hidden></div>
     <div class="pbody" id="procBody"></div>
+  </div>
+</div>
+
+<div id="drive" hidden>
+  <div class="dlg adlg">
+    <div class="phead">
+      <h2>Qu-Drive</h2><span class="pk-sub">USB drive in the mixer</span>
+      <div class="grow"></div>
+      <button class="x" id="driveClose" title="Close">✕</button>
+    </div>
+    <div class="drow"><b>Stereo</b><span class="dst" id="dvStereo"></span>
+      <button class="btn" id="dvRec" style="color:#ff5b5b">● Record</button>
+      <button class="btn" id="dvStop">■ Stop</button></div>
+    <div class="drow"><b>Multitrack</b><span class="dst" id="dvMulti"></span><span class="pk-sub">Use Qu-Pad to record</span></div>
+    <div class="pnote" id="dvNote" style="margin-bottom:14px" hidden></div>
   </div>
 </div>
 
@@ -341,6 +363,7 @@ const LAYERS = [
 let stopped = false;
 let ws, CH = [], BUSES = [], state = {}, info = {}, demo = false, ds = {}, links = new Set(), linkMode = 'app';
 let fx = [], FX_PRESETS = [], FX_TYPES = {};     // what's in each FX unit (empty: not available), and the factory list
+let drive = { on: false };      // the mixer's USB recorder (Qu-Drive)
 let duck = {};      // ch -> ducker settings; empty when the Qu-Pad-port connection isn't up
 let PROC = { params: [], sections: [], geqBands: [], unlocked: false };
 let RTA_FREQS = [], rtaData = null, rtaSink = null;   // 31-band spectrum from the mixer's RTA (PAFL/monitor bus)
@@ -361,6 +384,8 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
+    drive = m.drive || { on: false }; drawDrive();
+    if (!$('#drive').hidden) send({ t: 'drive', cmd: 'watch' });
     fx = m.fx || []; FX_PRESETS = m.fxPresets || []; FX_TYPES = m.fxTypes || {};
     if (m.proc) PROC = m.proc;
     if (m.rtaFreqs) RTA_FREQS = m.rtaFreqs;
@@ -388,6 +413,7 @@ function onMsg(m) {
     const key = `ds:${m.id}:${m.vx}`;
     if (!touched.has(key)) refresh(key);
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
+  } else if (m.t === 'drive') { drive = m.v; drawDrive();
   } else if (m.t === 'fx') {
     const was = fx.map(f => f.type).join(); fx = m.v;
     if (was !== fx.map(f => f.type).join()) scheduleRender(); else fx.forEach((_, n) => refresh('fx:' + n));
@@ -1444,6 +1470,28 @@ $('#quitBtn').onclick = () => { if (confirm('Quit Qu-SB Remote? Phones and table
 $('#rescanBtn').onclick = () => send({ t: 'scan' });
 $('#pickClose').onclick = closePicker;
 $('#picker').onclick = (e) => { if (e.target.id === 'picker') closePicker(); };
+
+// ---------- Qu-Drive ----------
+const hms = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+function drawDrive() {
+  const d = drive, rec = d.phase === 'recording' || d.phase === 'stopping';
+  $('#driveBtn').classList.toggle('on', !!(rec || d.mt));
+  $('#driveBtn').textContent = rec ? '● ' + hms(d.secs) : d.mt ? '● ' + hms(d.mtSecs) : 'Qu-Drive';
+  const text = { idle: 'Ready', starting: 'Starting…', recording: '● Recording ', stopping: 'Stopping… ' }[d.phase];
+  $('#dvStereo').textContent = !d.on ? (d.error ? 'Not available' : 'Connecting…') : rec ? `${text}${hms(d.secs)} of ${hms(d.max)}` : text;
+  $('#dvStereo').classList.toggle('on', rec);
+  $('#dvMulti').textContent = !d.on ? '' : d.mt ? '● Recording ' + hms(d.mtSecs) : 'Not recording';
+  $('#dvMulti').classList.toggle('on', !!d.mt);
+  $('#dvRec').disabled = !(d.on && d.phase === 'idle' && !d.mt && !d.playing);
+  $('#dvStop').disabled = !(d.on && (d.phase === 'recording' || d.phase === 'starting'));
+  const note = d.error || (d.playing && !rec ? 'A track is playing. Stop it before recording.' : '');
+  $('#dvNote').hidden = !note; $('#dvNote').textContent = note;
+}
+$('#driveBtn').onclick = () => { $('#drive').hidden = false; drawDrive(); send({ t: 'drive', cmd: 'watch' }); };
+$('#driveClose').onclick = () => { $('#drive').hidden = true; };
+$('#drive').onclick = (e) => { if (e.target === $('#drive')) $('#drive').hidden = true; };
+$('#dvRec').onclick = () => send({ t: 'drive', cmd: 'record' });
+$('#dvStop').onclick = () => send({ t: 'drive', cmd: 'stop' });
 
 // ---------- header controls ----------
 $('#connectBtn').onclick = () => { const h = $('#host').value.trim(); if (h) chooseMixer(h); };

@@ -265,7 +265,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for t in tasks: t.cancel()
             writer.close()
 
-    # ---- Qu-Pad protocol, desk links, ducker and FX presets only (see qu_link.py for the message formats) ----
+    # ---- Qu-Pad protocol, desk links, ducker, FX presets and stereo recorder only (see qu_link.py for the message formats) ----
     link_writers = set()
     last_heartbeat = [time.monotonic()]
 
@@ -284,7 +284,30 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     fx_params = [dict(delay_defaults) for _ in fx]
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
+    # Qu-Drive's stereo recorder: arm, start, stop, and the sample counters sent to identified clients
+    rec = {'armed': False, 'since': None, 'count': 0}
+
+    def set_rec(v):
+        if rec['since']: rec['count'] = int((time.monotonic() - rec['since']) * 48000)
+        if v == 4 and not rec['since']: rec.update(armed=True, count=0)
+        elif v == 3 and rec['armed']: rec.update(armed=False, since=time.monotonic())
+        elif v == 2: rec.update(armed=False, since=None)
+
+    def drive_counters():
+        d = bytearray(89)
+        n = int((time.monotonic() - rec['since']) * 48000) if rec['since'] else rec['count']
+        for at, v in ((53, 0x2AAA8000), (57, n), (61, 48000)): d[at:at + 4] = v.to_bytes(4, 'little')
+        return link_msg(0x27, bytes(d))
+
+    async def send_counters(addr):
+        while True:
+            udp.sendto(drive_counters(), addr)
+            await asyncio.sleep(0.05)
+
     def set_f7(m):
+        if m[1] == 0x46:
+            if m[3] == 0x1B: set_rec(int.from_bytes(m[5:9], 'little'))
+            return
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')
             if n < 4 and preset < len(FX_PRESETS): fx[n] = preset; fx_params[n] = dict(delay_defaults)
@@ -335,7 +358,8 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                 await asyncio.sleep(1)
                 if time.monotonic() - last_heartbeat[0] > HEARTBEAT_TIMEOUT: writer.close()
         link_writers.add(writer)
-        dog = None
+        dog = counters = None
+        client_udp = 0
         try:
             while True:
                 head = await reader.readexactly(4)
@@ -345,9 +369,13 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                 if head[0] != 0x7F: break
                 ty, payload = head[1], await reader.readexactly(int.from_bytes(head[2:4], 'little'))
                 if ty == 0x00:                                     # hello: reply with our UDP port
+                    client_udp = int.from_bytes(payload[:2], 'little')
                     writer.write(link_msg(0x00, udp_port.to_bytes(2, 'little')))
                     last_heartbeat[0] = time.monotonic()
                     dog = dog or asyncio.ensure_future(watchdog())
+                elif ty == 0x04 and payload == b'\x00\x01':          # identify
+                    writer.write(link_msg(0x01, bytes([5, 1, 0x5F, 1]) + bytes(8)))
+                    counters = counters or asyncio.ensure_future(send_counters(('127.0.0.1', client_udp)))
                 elif ty == 0x04 and payload[:1] == b'\x02':
                     writer.write(link_msg(0x06, state_dump()))
                 elif ty == 0x09 and len(payload) >= 3:
@@ -357,6 +385,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
         finally:
             link_writers.discard(writer)
             if dog: dog.cancel()
+            if counters: counters.cancel()
             writer.close()
 
     link_srv = await asyncio.start_server(link_client, '127.0.0.1', link_port)

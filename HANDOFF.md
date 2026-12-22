@@ -30,7 +30,7 @@ Paste this into a new Claude Code session to continue the work.
 
 ## User preferences
 - **No confirmation prompts for phantom power.**
-- **Ask before sending anything that changes settings on the mixer.** Read-only captures and requests are fine.
+- **Testing commands on the real mixer is allowed without asking** (user, 2026-12-21). Snapshot before and after, and put settings back.
 
 ## Done so far
 1. **Fixed the meter decoding in `qu_protocol.py`.** This was checked against a real capture and then in the app by the user ("meters looked good").
@@ -248,7 +248,7 @@ Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; th
 - **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
 - The same command should set any other FX parameter; their labels and scales aren't mapped.
 
-## Qu-Drive (USB recorder): mapped, not in the app yet (2026-12-21)
+## Qu-Drive (USB recorder): stereo recording in the app (2026-12-21)
 Captured from Qu-Pad while recording and playing back on a real drive. Recording is **two steps**: arm, then start.
 
 **Commands** (TCP 51326, 9 bytes): `F7 46 46 <cmd> 00 <value LE32>`
@@ -267,12 +267,16 @@ Captured from Qu-Pad while recording and playing back on a real drive. Recording
 
 **Replies** (a second client without the identify request didn't get them; whether an identified one does is unknown): `F7 FF 46 <what> 00 <state LE32>`. Seen: 0A = 5 stereo armed, 6 stereo recording, 4 idle; 08 = 8 multitrack armed, 7 multitrack recording, 6 playing, 5 paused, 4 stopped (0A, 08, 09 and 07 are also used for other transitions, not worked out). A finished file is announced as `7F 22` (stereo) or `7F 20` (multitrack) with an index and a name such as `QU-ST001.WAV`.
 
-**Timers:** UDP `7F 27`, about 100 a second. LE32 sample counts at 48 kHz, at these offsets after the 4-byte header: 0 multitrack length, 4 multitrack position, 16 multitrack recording capacity, 20 multitrack recorded, 34 stereo length, 38 stereo position, 57 stereo recorded. Checked against Qu-Pad's screen. The mixer only sends `7F 27`, `28` and `29` to clients that have sent the identify request `7F 04 02 00 00 01` (Qu-Pad's first message after the hello; the reply is `7F 01` with box ID and firmware). Tested read-only from our own connection: the timers then arrive, with no change to the desk's state and no user login. The app doesn't send it yet.
+**Timers:** UDP `7F 27`, about 100 a second. LE32 sample counts at 48 kHz, at these offsets after the 4-byte header: 0 multitrack length, 4 multitrack position, 16 multitrack recording capacity, 20 multitrack recorded, 34 stereo length, 38 stereo position, 57 stereo recorded. Checked against Qu-Pad's screen. The mixer only sends `7F 27`, `28` and `29` to clients that have sent the identify request `7F 04 02 00 00 01` (Qu-Pad's first message after the hello; the reply is `7F 01` with box ID and firmware). Tested read-only from our own connection: the timers then arrive, with no change to the desk's state and no user login. The app sends it when someone first opens the Qu-Drive panel.
 
 - Stopping the multitrack recording took about 8 s on the test drive; Stop was pressed several times meanwhile. The app should show "stopping" and not resend.
-- **Write test failed (2026-12-21):** from our own identified connection, arm (`F7 46 46 1B 00 04 00 00 00`, byte-identical to Qu-Pad's) got no reply and did nothing; no recording was made and the desk state didn't change. The likely missing step is Qu-Pad's user login, which it sends after the identify request: `7F 04 08 00 01 00 <user> 00 <4-byte code>`, answered by `7F 02`. Not tried: it is a login, so ask the user first. Qu-Pad also sends three `7F 04 24 00 13/14/15` messages before it, of unknown meaning; don't send those blind, they may be settings.
+- **In the app:** the Qu-Drive button opens a panel with stereo Record/Stop, elapsed time and multitrack status (`DeskLink.record`, `watch_drive`, `drive` in `qu_link.py`). Tested on the desk from the browser panel: it recorded about 5 s, Qu-Pad showed `QU-ST004.WAV` recording, Stop worked, and the state dump was unchanged.
+- **No user login is needed.** Our connection gets no `F7 FF 46` replies, so the app goes by the counters: arm, wait 2.2 s (a freshly inserted drive took 2.1 s to arm), start, then check that the recorded count goes up. If it doesn't, it sends Stop and reports an error.
+- Offset 53 is the longest stereo recording (14,912 s, 4:08:32, on the test drive) and 61 its sample rate, 0 until the drive has first been armed.
+- **Multitrack recording is left to Qu-Pad on purpose.** Its start command is also Play/Pause, and nothing our connection receives reliably shows that it's armed, so a failed arm could play a track into the PA.
+- Not tested on the desk: recording with no drive or a full one, and following a recording started from Qu-Pad. Both work or fail cleanly on simulated mixers.
 - The ducker, FX and tap commands work without any of this.
-- With Qu-Pad and one of our connections identified, the mixer closed another of ours as soon as it sent the identify request. The app should send it on one connection only, and cope with being refused.
+- With Qu-Pad and one of our connections identified, the mixer closed another of ours as soon as it sent the identify request. The app sends it on one connection, and if refused it reconnects without it and says so in the panel.
 
 ## Candidate feature — auto-PAFL RTA for any channel's EQ (not started)
 Extend the RTA overlay (above) to **every** channel's EQ screen, not just Main LR, by having the app **PAFL (solo) the channel while its EQ screen is open** so the Qu's single RTA analyses it — the X32-like "open EQ → see this channel's spectrum" behaviour. The decode and drawing already exist (`eqGraph`'s `rtaBars`/`rtaSink`); this is mostly wiring the solo.
@@ -319,6 +323,6 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 3. **Candidate features (designed, not started):** auto-PAFL RTA for any channel's EQ (see its section; opt-in, restores prior PAFL state).
 
 **Safety, as before:**
-- The user approves each session and each write to the mixer. The user said any channel may be used for tests; Input 3 has been used so far.
+- The user has given standing permission to test commands on the mixer (2026-12-21). They said any channel may be used for tests; Input 3 has been used so far.
 - Snapshot before and after, and put everything back.
 - No scene recalls, network changes or firmware actions unless asked.
