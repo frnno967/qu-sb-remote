@@ -41,6 +41,13 @@
   .tbtn { padding: 5px 8px; min-width: 28px; font-size: 12px; line-height: 1; }
   .tbtn.rec { color: #ff5b5b; }
   .tbtn.flash { background: #2b6cff; border-color: #2b6cff; color: #fff; }
+  #transport { position: fixed; z-index: 9; width: max-content; max-width: calc(100vw - 16px); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 40px #000b; }
+  #transport[hidden] { display: none; }
+  .tbtns { display: flex; gap: 8px; padding: 4px 14px 14px; }
+  #transport .tbtn { width: 68px; height: 60px; padding: 0; font-size: 26px; flex-shrink: 1; min-width: 44px; touch-action: manipulation; }
+  #dawNote { max-width: 370px; padding: 0 14px 14px; color: var(--dim); }
+  #dawNote:empty { display: none; }
+  #dawBtn.on { border-color: var(--accent); color: var(--accent); }
   .tbtn.rec.flash { background: #d23030; border-color: #d23030; color: #fff; }
   .btn.primary { background: var(--accent); color: #001424; border-color: var(--accent); font-weight: 600; }
 
@@ -163,6 +170,7 @@
   .dlg-head { display: flex; align-items: center; padding: 14px 16px 6px; }
   .dlg-head h2 { margin: 0; font-size: 16px; flex: 1; }
   .x { background: none; border: 0; font-size: 16px; color: var(--dim); cursor: pointer; padding: 4px 8px; }
+  @media (any-pointer: coarse) { .x { min-width: 44px; min-height: 44px; font-size: 22px; margin: -6px -8px -6px 0; } }
   .scanstatus { padding: 0 16px 10px; color: var(--dim); display: flex; align-items: center; gap: 8px; min-height: 26px; }
   .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -273,15 +281,7 @@
       <button class="btn" id="scenesBtn" title="Store, rename and clear scenes">⋯</button>
     </div>
     <button class="btn" id="driveBtn" title="Record on the USB drive plugged into the mixer (Qu-Drive)">Qu-Drive</button>
-    <div class="field" id="transport" title="Sends MIDI Machine Control (MMC), meant for recording software (a DAW) connected to the mixer. It does not control the mixer's own USB recorder (Qu-Drive). One-way: the buttons can't show whether anything is playing or recording.">
-      <span style="color:var(--dim)">DAW</span>
-      <button class="btn tbtn" data-mmc="rew" title="Rewind">⏮</button>
-      <button class="btn tbtn" data-mmc="play" title="Play">▶</button>
-      <button class="btn tbtn rec" data-mmc="record" title="Record">●</button>
-      <button class="btn tbtn" data-mmc="stop" title="Stop">■</button>
-      <button class="btn tbtn" data-mmc="pause" title="Pause">⏸</button>
-      <button class="btn tbtn" data-mmc="ff" title="Fast forward">⏭</button>
-    </div>
+    <button class="btn" id="dawBtn" title="Transport buttons for recording software such as Logic Pro">DAW</button>
     <button class="btn quit" id="quitBtn" title="Quit Qu-SB Remote">⏻</button>
   </header>
   <nav id="busNav"><span class="lbl" title="Main LR = channel levels; any other bus = that bus's send levels">Faders</span></nav>
@@ -328,6 +328,17 @@
   </div>
 </div>
 
+<div id="transport" hidden>
+  <div class="phead"><h2>DAW</h2><div class="grow"></div><button class="x" id="dawClose" title="Close">✕</button></div>
+  <div class="tbtns">
+    <button class="btn tbtn" data-mmc="rew" title="Rewind">⏮&#xFE0E;</button>
+    <button class="btn tbtn" data-mmc="stop" title="Stop">■&#xFE0E;</button>
+    <button class="btn tbtn" data-mmc="play" title="Play">▶&#xFE0E;</button>
+    <button class="btn tbtn rec" data-mmc="record" title="Record">●&#xFE0E;</button>
+    <button class="btn tbtn" data-mmc="ff" title="Fast forward">⏭&#xFE0E;</button>
+  </div>
+  <div id="dawNote"></div>
+</div>
 <div id="scenes" hidden>
   <div class="dlg adlg">
     <div class="phead">
@@ -447,6 +458,8 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     if ('local' in m) { onHost = m.local; $('#quitBtn').title = onHost ? 'Quit Qu-SB Remote' : 'Disconnect this device'; }
+    $('#dawNote').textContent = m.daw ? '' : 'Only works when this app runs on a Mac, on the same computer as the recording software.';
+    document.querySelectorAll('#transport .tbtn').forEach(b => { b.disabled = !m.daw; });
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
     TRACK_SOURCES = m.trackSources || {}; drive = m.drive || { on: false }; driveNames = m.driveNames || {}; drawDrive(); setScenes(m.scenes);
     if (!$('#drive').hidden) send({ t: 'drive', cmd: 'watch' });
@@ -1783,6 +1796,15 @@ $('#scenesClose').onclick = () => { $('#scenes').hidden = true; };
 $('#scenes').onclick = (e) => { if (e.target === $('#scenes')) $('#scenes').hidden = true; };
 drawScenes();
 
+function placeDaw() {       // under its button, inside the window
+  const p = $('#transport'), b = $('#dawBtn').getBoundingClientRect();
+  p.style.top = b.bottom + 8 + 'px';
+  p.style.left = Math.max(8, Math.min(innerWidth - p.offsetWidth - 8, b.left + b.width / 2 - p.offsetWidth / 2)) + 'px';
+}
+function showDaw(on) { $('#transport').hidden = !on; $('#dawBtn').classList.toggle('on', on); if (on) placeDaw(); }
+$('#dawBtn').onclick = () => showDaw($('#transport').hidden);
+$('#dawClose').onclick = () => showDaw(false);
+addEventListener('resize', () => { if (!$('#transport').hidden) placeDaw(); });
 document.querySelectorAll('#transport .tbtn').forEach(b => {
   b.onclick = () => {
     send({ t: 'mmc', cmd: b.dataset.mmc });

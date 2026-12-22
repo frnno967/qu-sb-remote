@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS, TRACK_SOURCES, record_levels  # noqa: E402
+from daw_midi import DawPort  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
 from qu_link import DUCK_PARAMS, FX_CONTROLS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
 
@@ -152,7 +153,7 @@ def broadcast(obj):
 def hello():
     return {'t': 'hello', 'channels': CHANNELS, 'buses': BUSES, 'state': mixer.state,
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
-            'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
+            'daw': daw.ok, 'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'driveNames': desk.names, 'scenes': desk.scenes, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
             'proc': {'params': PROC + DUCK_PARAMS + FX_CONTROLS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS, 'rtaCh': rta['ch']}
@@ -265,7 +266,7 @@ def on_client_message(m, client=None):
     elif t == 'mute': mixer.set_mute(ch, bool(m.get('on')))
     elif t == 'name': mixer.set_name(ch, m.get('name', ''))
     elif t == 'scene': mixer.recall_scene(int(m.get('n', 1)))
-    elif t == 'mmc': mixer.send_mmc(str(m.get('cmd', '')))
+    elif t == 'mmc': daw.send(str(m.get('cmd', '')))
     elif t == 'connect' and not args.demo:
         rta_stop()
         mixer.connect(str(m.get('host', '')).strip())
@@ -354,6 +355,7 @@ def start_scan():
     asyncio.ensure_future(run())
 
 
+daw = DawPort()     # the DAW buttons: a MIDI port for recording software on this computer
 links = set(config.get('links', []))   # app-only links, used when the desk link can't be reached
 desk = DeskLink(lambda: broadcast({'t': 'links', **links_msg()}), lambda: broadcast(duck_msg()),
                 lambda: broadcast({'t': 'fx', 'v': desk.fx}),
