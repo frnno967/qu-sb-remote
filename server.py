@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qu_protocol import QuMixer, CHANNELS, BUSES, PROC, PROC_BY_ID, PROC_SECTIONS, GEQ_BANDS, RTA_FREQS, TRACK_SOURCES, record_levels  # noqa: E402
 from discovery import discover, local_networks  # noqa: E402
-from qu_link import DUCK_PARAMS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
+from qu_link import DUCK_PARAMS, FX_CONTROLS, FX_PRESETS, FX_TYPES, DeskLink  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PUBLIC = (HERE / 'public').resolve()
@@ -152,13 +152,13 @@ def hello():
             'info': mixer.info, 'host': mixer.host, 'demo': args.demo, 'scan': scan,
             'ds': mixer.ds, **links_msg(), 'remote': remote_urls(),
             'duck': duck_msg()['v'], 'fx': desk.fx, 'drive': desk.drive, 'trackSources': {i: s[0] for i, s in TRACK_SOURCES.items()}, 'fxPresets': FX_PRESETS, 'fxTypes': FX_TYPES,
-            'proc': {'params': PROC + DUCK_PARAMS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
+            'proc': {'params': PROC + DUCK_PARAMS + FX_CONTROLS, 'sections': SECTIONS, 'geqBands': GEQ_BANDS,
                      'unlocked': proc_unlocked()}, 'rtaFreqs': RTA_FREQS}
 
 
-# The ducker isn't in the MIDI protocol: it goes over the Qu-Pad-port connection (qu_link.py).
+# The ducker and FX settings aren't in the MIDI protocol: they go over the Qu-Pad-port connection (qu_link.py).
 _at = [s['id'] for s in PROC_SECTIONS].index('gate') + 1
-SECTIONS = PROC_SECTIONS[:_at] + [{'id': 'duck', 'label': 'Ducker', 'kinds': ['input']}] + PROC_SECTIONS[_at:]
+SECTIONS = [{'id': 'fx', 'label': 'FX', 'kinds': ['fxret']}] + PROC_SECTIONS[:_at] + [{'id': 'duck', 'label': 'Ducker', 'kinds': ['input']}] + PROC_SECTIONS[_at:]
 
 
 def duck_msg():
@@ -215,6 +215,8 @@ def on_client_message(m):
         desk.set_duck(ch - 0x20, m.get('id'), int(m.get('v', -1)))
     elif t == 'fx':
         desk.recall_fx(int(m.get('n', -1)), int(m.get('v', -1)))
+    elif t == 'fxset':
+        desk.set_fx(int(m.get('n', -1)), m.get('id'), int(m.get('v', -1)))
     elif t == 'tap':
         desk.set_tap(int(m.get('n', -1)), m.get('side'), float(m.get('ms', 0)))
     elif t == 'taplink':

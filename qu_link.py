@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desk channel links, the ducker, FX presets and the USB recorder (Qu-Drive) on a Qu mixer, over the Qu-Pad protocol (TCP 51326). Standard library only.
+"""Desk channel links, the ducker, FX presets and settings, and the USB recorder (Qu-Drive) on a Qu mixer, over the Qu-Pad protocol (TCP 51326). Standard library only.
 
 The Qu's MIDI protocol has no link, ducker or FX recall command, but Qu-Pad's own protocol does. Worked out from a
 Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath):
@@ -20,7 +20,7 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
     F7 11 11 09 00 <fx unit> 00 <preset LE16>
                               recall a factory preset (index in FX_PRESETS) into FX unit 0-3
     F7 1A 1A 06 00 <fx unit> <param> <value LE16>
-                              set one parameter of the effect in an FX unit
+                              set one parameter of the effect in an FX unit (FX_CONTROLS)
     7F 04 00 01               identify: the mixer replies 7F 01 and starts sending the Qu-Drive counters
                               (UDP 7F 27). It allows few identified clients and closes extra ones, so
                               this is only sent once someone opens the Qu-Drive panel
@@ -125,6 +125,108 @@ def word_time(word):
     return 10 ** ((word - 17876.6) / 5957.07)
 
 
+def word_hz(word):
+    """The mixer's 16-bit log frequency value -> Hz (4608 steps per octave)."""
+    return 20 * 10 ** ((word - 10699) / 15307.7)
+
+
+# The settings of each effect type, as Qu-Pad shows them. Which slot holds which setting, and the lowest and
+# highest raw values, come from tables in the mixer's firmware; labels, scales and what each button does were
+# checked against Qu-Pad by writing the slots of FX4 (Qu-SB, fw 1.97). As for the ducker, the app uses
+# raw - base, so knobs run 0..top; buttons (enum, bool) use the option number, `step` raw steps apart.
+def _fx(type, slot, name, scale, lo, hi, **kw):
+    if scale == 'hz':
+        kw.update(scale='log', min=word_hz(lo), max=word_hz(hi), unit='Hz')
+    elif scale == 'time':
+        kw.update(scale='log', min=word_time(lo), max=word_time(hi), unit='ms')
+    elif scale == 'db':
+        kw.update(scale='lin', max=kw['min'] + (hi - lo) / 256, unit='dB', sign=False)
+    elif scale == 'num':                            # 16 raw steps per unit
+        per = kw.pop('per', 16)
+        kw = {'unit': '', 'dec': 0, 'min': (lo - 0x8000) / per if lo >= 0x7000 else lo / per, **kw}
+        kw.update(scale='lin', max=kw['min'] + (hi - lo) / per)
+    else:
+        kw.update(scale=scale, step=16)
+    top = (hi - lo) // 16 if 'step' in kw else hi - lo
+    return dict(id='fx%d_%d' % (type, slot), sec='fx', type=type, slot=slot, name=name, base=lo, top=top, verified=True, **kw)
+
+
+def _switch(type, slot, name, *options):
+    if not options:
+        return _fx(type, slot, name, 'bool', 0x8000, 0x8010)
+    return _fx(type, slot, name, 'enum', 0x8000, 0x8000 + 16 * (len(options) - 1), options=list(options))
+
+
+def _reverb(t):
+    """The reverbs differ only in Decay Time's range and in what's on the first Expert page."""
+    num = lambda slot, name, lo, hi, group, **kw: _fx(t, slot, name, 'num', lo, hi, group=group, **kw)
+    db = lambda slot, name, group: _fx(t, slot, name, 'db', 0x5800, 0x8000, min=-40, group=group)
+    refl, echo, tex, spec, lev = 'Reflections', 'Echoes', 'Decay texture', 'Decay spectrum', 'Reflection / decay level'
+    if t == 4:
+        first = [num(8, 'Decay Delay', 0x8000, 0x8280, 'Decay delay', unit='ms')]
+    else:
+        first = [num(6, 'Diffusion', 0x8000, 0x8140, refl), num(7, 'Size', 0x8010, 0x80A0, refl),
+                 *([num(8, 'Shape', 0x8010, 0x8140, refl)] if t == 2 else []), num(9, 'Ref Detail', 0x8000, 0x8140, refl)]
+    return [
+        _fx(t, 2, 'Predelay', 'num', 0x8000, 0x8AA0, unit='ms'),
+        _fx(t, 3, 'Decay Time', 'time', *((0x8260, 0x9AD6) if t == 4 else (0x745E, 0xA2E9))),
+        _fx(t, 4, 'HF Decay', 'hz', 0xA162, 0xDD2E), _fx(t, 5, 'HF Slope', 'num', 0x8010, 0x80A0, dec=1),
+        _fx(t, 0, 'LF Cut', 'hz', 0x29AA, 0x7797), _fx(t, 1, 'HF Cut', 'hz', 0xA162, 0xDD2E), *first,
+        num(10, 'Echo 1', 0x8140, 0x8AA0, echo, unit='ms'), db(11, 'Echo 1 Level', echo),
+        num(12, 'Echo 2', 0x8140, 0x8AA0, echo, unit='ms'), db(13, 'Echo 2 Level', echo),
+        num(14, 'Body Diffusion', 0x8000, 0x8140, tex), num(15, 'Tail Diffusion', 0x8000, 0x8140, tex),
+        num(16, 'Mod Depth', 0x8010, 0x8140, tex), num(17, 'Mod Speed', 0x8010, 0x8140, tex),
+        num(18, 'LF Decay', 0x7F60, 0x8050, spec, dec=1), _fx(t, 19, 'LF XOver', 'hz', 0x29CB, 0x8F63, group=spec),
+        num(20, 'Colour', 0x7F60, 0x8050, spec, dec=1), _fx(t, 21, 'Colour Freq', 'hz', 0x7D62, 0xD5B5, group=spec),
+        db(22, 'Ref Level', lev), db(23, 'Decay Level', lev),
+    ]
+
+
+FX_CONTROLS = [p for t in (2, 3, 4, 5) for p in _reverb(t)] + [
+    _switch(7, 0, 'LFO', 'Sine', 'Rect', 'Inv rect', 'Triangle', 'Manual'), _switch(7, 1, 'Stereo Split'),
+    _fx(7, 2, 'Speed', 'num', 0x8010, 0x8140), _fx(7, 12, 'Manual', 'num', 0, 256, per=64, dec=1),
+    _fx(7, 3, 'Depth', 'num', 0x8010, 0x8140), _switch(7, 4, 'Stereo Spread'),
+    _fx(7, 5, 'Regenerate', 'num', 0x8010, 0x8140),
+    _fx(7, 11, 'Emulation', 'enum', 0x8010, 0x8030, options=['Ambient', 'Vintage', 'Wild']),
+    _switch(8, 0, 'LFO', 'Sine', 'Rect'), _switch(8, 1, 'LFO Stereo', 'Mono', 'Split'),
+    _fx(8, 2, 'Rate', 'num', 0x8010, 0x8140), _fx(8, 3, 'Depth', 'num', 0x8010, 0x8140),
+    _switch(8, 4, 'Width', 'Mono', 'Wide'), _switch(8, 5, 'Voices', 'Mono', 'Multi'),
+    _fx(8, 8, 'Pan Speed', 'num', 0x8010, 0x8140), _fx(8, 9, 'Pan Depth', 'db', 0x8000, 0x9400, min=-40),
+    _switch(9, 6, 'Tracks', 'Double', 'Quad'), _fx(9, 5, 'Separation', 'num', 0x8010, 0x8140),
+    _fx(9, 3, 'Thickness', 'num', 0x8010, 0x8140), _switch(9, 4, 'Wide'),
+    _fx(9, 7, 'Speed', 'num', 0x8010, 0x8140), _fx(9, 8, 'Depth', 'db', 0x8000, 0x9400, min=-40),
+    _fx(10, 5, 'Left', 'time', 0x5616, 0x8EBF), _fx(10, 7, 'Right', 'time', 0x5616, 0x8EBF), _switch(10, 6, 'Link'),
+    _fx(10, 8, 'Feedback', 'num', 0x8010, 0x8140), _fx(10, 9, 'Width', 'num', 0x8010, 0x8140), _switch(10, 4, 'Scatter'),
+    _fx(10, 0, 'HPF In', 'hz', 0x29CB, 0xC562), _fx(10, 1, 'LPF In', 'hz', 0x7797, 0xDD2E),
+    _fx(10, 2, 'FB Freq', 'hz', 0x8F63, 0xDD2E), _fx(10, 3, 'FB Slope', 'num', 0x8010, 0x80A0),
+    _fx(12, 2, 'Frequency', 'num', 0x8010, 0x8140), _fx(12, 3, 'Depth', 'num', 0x8010, 0x8140),
+    _fx(14, 1, 'Pattern', 'enum', 0x8000, 0x8020, options=['Classic', 'Panner', 'Powerbox']),
+    _fx(14, 5, 'Width', 'enum', 0x8000, 0x8020, options=['Mono', 'Stereo', 'Wide']),
+    _fx(14, 0, 'Predelay', 'num', 0x8000, 0x8AA0, unit='ms'), _fx(14, 2, 'Attack', 'num', 0x8000, 0x9F40, unit='ms'),
+    _fx(14, 3, 'Hold', 'num', 0x8000, 0x9F40, unit='ms'), _fx(14, 4, 'Release', 'num', 0x8000, 0x9F40, unit='ms'),
+    _fx(14, 6, 'Diffusion', 'num', 0x8000, 0x80A0),
+    _fx(14, 7, 'Lo Cut', 'hz', 0x29AA, 0xBDE9), _fx(14, 8, 'Hi Cut', 'hz', 0x7797, 0xDD2E),
+    _fx(16, 13, 'Phasing Stages', 'enum', 0x8010, 0x8060, options=['2', '4', '6', '8', '10', '12']),
+    _fx(16, 12, 'Resonant Stages', 'enum', 0x8010, 0x8060, options=['2', '4', '6', '8', '10', '12']),
+    _switch(16, 0, 'LFO', 'Sine', 'Rect', 'Inv rect', 'Triangle'), _switch(16, 1, 'Stereo', 'Mono', 'Split'),
+    _fx(16, 2, 'Rate', 'num', 0x8010, 0x8140), _fx(16, 14, 'Depth', 'num', 0x8000, 0xA000),
+    _fx(16, 15, 'Offset', 'num', 0x8030, 0x9680), _fx(16, 7, 'Mix Resonance', 'num', 0x8010, 0x8140),
+]
+FX_BY_ID = {p['id']: p for p in FX_CONTROLS}
+
+
+def fx_value(p, word):
+    """Raw word -> the app's value. Buttons can hold in-between or larger numbers (Width is 0-20): nearest option."""
+    if p['scale'] == 'bool':
+        return int(word > p['base'])
+    v = word - p['base']
+    return max(0, min(p['top'], round(v / 16) if 'step' in p else v))
+
+
+def fx_word(p, v):
+    return p['base'] + v * p.get('step', 1)
+
+
 def msg(ty, payload=b''):
     return bytes([0x7F, ty]) + struct.pack('<H', len(payload)) + payload
 
@@ -163,17 +265,18 @@ def ducker_from_state(state):
 
 
 def fx_from_state(state):
-    """[{name, type}] for each FX unit (delays also have l, r in ms and link) from a 7F 06 state dump; empty if it doesn't look like FX data."""
+    """[{name, type, v: {setting id: 0..top}}] for each FX unit (delays also have l, r in ms and link) from a 7F 06 state dump; empty if it doesn't look like FX data."""
     out = []
     for n in range(FX_UNITS):
         at = FX_AT + n * FX_REC
         name = bytes(state[at:at + 20]).split(b'\0')[0]
         if len(state) < at + FX_REC - 2 or not name or not all(32 <= c < 127 for c in name):
             return []
+        words = struct.unpack_from('<24H', state, at + FX_PARAMS)
         fx = {'name': name.decode('ascii'), 'type': state[at - 1]}
+        fx['v'] = {p['id']: fx_value(p, words[p['slot']]) for p in FX_CONTROLS if p['type'] == fx['type']}
         if fx['type'] == FX_DELAY:
-            param = lambda i: struct.unpack_from('<H', state, at + FX_PARAMS + 2 * i)[0]
-            fx.update({side: round(word_time(param(i))) for side, i in TAP.items()}, link=param(TAP_LINK) != LINK_OFF)
+            fx.update({side: round(word_time(words[i])) for side, i in TAP.items()}, link=words[TAP_LINK] != LINK_OFF)
         out.append(fx)
     return out
 
@@ -239,9 +342,9 @@ class DeskLink:
         self.connected = False
         self.pairs = set()
         self.duck = {}          # input (zero-based) -> {setting id: value}; empty = not available
-        self.fx = []            # per FX unit {name, type}; empty = not available
+        self.fx = []            # per FX unit, see fx_from_state; empty = not available
         self._duck_set = -9     # when we last changed a ducker setting
-        self._fx_set = -9       # ... or a delay time
+        self._fx_set = -9       # ... or an FX setting
         self._refresh = lambda delay: None
         self._task = None
         self._writer = None
@@ -286,12 +389,20 @@ class DeskLink:
         self._refresh(0.4)
         return True
 
-    def _set_fx_param(self, unit, param, word, **shown):
-        if not (self.connected and self._writer) or not 0 <= unit < len(self.fx) or self.fx[unit]['type'] != FX_DELAY:
+    def set_fx(self, unit, id, v):
+        """Change one setting (0..top) of the effect in an FX unit. False if that effect isn't loaded there."""
+        p = FX_BY_ID.get(id)
+        if not (self.connected and self._writer) or not p or not 0 <= unit < len(self.fx) \
+                or self.fx[unit]['type'] != p['type'] or not 0 <= v <= p['top']:
             return False
-        self._writer.write(struct.pack('<BBBBBBBH', 0xF7, 0x1A, 0x1A, 0x06, 0, unit, param, word))
+        word, fx = fx_word(p, v), self.fx[unit]
+        self._writer.write(struct.pack('<BBBBBBBH', 0xF7, 0x1A, 0x1A, 0x06, 0, unit, p['slot'], word))
         self._fx_set = time.monotonic()
-        self.fx[unit].update(shown)
+        fx['v'][id] = v
+        if p['type'] == FX_DELAY:
+            for side, slot in TAP.items():
+                if slot == p['slot']: fx[side] = round(word_time(word))
+            if p['slot'] == TAP_LINK: fx['link'] = bool(v)
         self.on_fx()
         self._refresh(0.6)
         return True
@@ -300,11 +411,11 @@ class DeskLink:
         """Set the left ('l') or right ('r') time of a delay. False if that FX unit isn't a delay."""
         if side not in TAP or not math.isfinite(ms):
             return False
-        ms = max(TAP_MIN, min(TAP_MAX, ms))
-        return self._set_fx_param(unit, TAP[side], time_word(ms), **{side: round(ms)})
+        p = FX_BY_ID['fx%d_%d' % (FX_DELAY, TAP[side])]
+        return self.set_fx(unit, p['id'], fx_value(p, time_word(max(TAP_MIN, min(TAP_MAX, ms)))))
 
     def set_tap_link(self, unit, on):
-        return self._set_fx_param(unit, TAP_LINK, LINK_ON if on else LINK_OFF, link=bool(on))
+        return self.set_fx(unit, 'fx%d_%d' % (FX_DELAY, TAP_LINK), int(bool(on)))
 
     # ---- Qu-Drive ----
     def watch_drive(self):

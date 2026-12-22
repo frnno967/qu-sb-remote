@@ -246,7 +246,15 @@ Mapped on FX3 (Delay Vocal). Applies only to effect type 10, the 2-tap delay; th
 - **Qu-Pad** sends the gap since the previous tap, without averaging. With Link on it hides the right time; the stored right value is left alone.
 - **In the app:** TAP L / TAP R / L=R on the FX return strip when a delay is loaded. The browser averages up to the last 5 taps, and starts again after a pause of 1.5 s or a clear tempo change.
 - **Tested:** the code reproduces the captured tap and link commands byte for byte, and the UI works in `--demo`. **Write test on the desk passed** (`DeskLink.set_tap` / `set_tap_link` on FX3: left 500 ms, right 400 ms, Link on and off, then restored with an identical final state). **Not yet tested:** the buttons in the browser against the real desk.
-- The same command should set any other FX parameter; their labels and scales aren't mapped.
+- The same command sets every other FX setting: see the next section.
+
+## FX settings: mapped and in the app (2026-12-21)
+**FX** tab in PROC on the FX returns; controls in `FX_CONTROLS` (`qu_link.py`), written by `DeskLink.set_fx`, read from the 2-second state dump.
+- **Slots and limits come from the firmware** (V1.99 `.QUU`): a record of 166 bytes per effect type, first slot at 242650 + 166 * (type - 2), 24 slots of 6 bytes. Byte 0 is a setting number, byte 2 is 1 for settings Qu-Pad hides and mostly 2 for Expert ones. Setting n is described at 240008 + 26 * (n - 1): name (12 characters from byte 1), then lowest and highest raw value (LE16 at 14 and 16). The setting names repeat (four "Level"), so labels were taken from Qu-Pad.
+- **Scales:** frequency = 20 Hz * 10^((raw - 10699) / 15307.7); times = the tap tempo's log scale; dB = 256 raw steps per dB (reverb levels: 0x8000 = 0 dB; pan/ADT depth: 0x8000 = -40 dB); other numbers = (raw - 0x8000) / 16, rounded down when shown; buttons are 0x8000 + 16 * option.
+- **Not as the firmware names suggest:** the flanger's Ambient/Vintage/Wild is slot 11 ("ModPredelay", 0x8010/20/30). The phaser's Resonant Stages is slot 12 and Phasing Stages slot 13. ModWidth (flanger Stereo Spread, chorus and ADT Wide) has a 0-20 range, but Qu-Pad only shows it as off or on; the presets use 1 for on, and so does the app.
+- **Checked:** the main page of all 11 types against Qu-Pad; the reverb Expert pages on Hall 480 (all five), page 1 only on the other three reverbs. All 83 presets are within the limits. From the browser panel on the real desk, each type was loaded into FX4, settings changed and compared with Qu-Pad; the final state was identical.
+- **Not checked:** the scale of the flanger's Manual knob (raw / 64 fits its one reading, 0.7), and Expert pages 2-5 on the Hall, EMT and Room reverbs (same slots in the firmware table).
 
 ## Qu-Drive (USB recorder): recording and level meters in the app (2026-12-21)
 Captured from Qu-Pad while recording and playing back on a real drive. Recording is **two steps**: arm, then start.
@@ -324,8 +332,8 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 ## Next steps
 1. **Qu-Pad protocol (TCP 51326) reverse-engineering — the main remaining frontier.** Everything left that MIDI can't reach lives here. Capture Qu-Pad over USB on the Mac (`rvictl`/`tcpdump` on `rvi0`, as for the desk link) and diff the `7F 06` state dump before/after one change. In priority order:
    1. **Ducker** (not in MIDI). Done, see "Ducker: mapped and in the app"; left to do is a click-through on the real desk.
-   2. **FX preset names:** done, see "FX presets: mapped and in the app"; left to do is using the menu in the browser on the real desk.
-   3. **FX parameter editing:** the set command is known (see "FX tap tempo"); labels and scales per effect type still need mapping. Tap tempo is done.
+   2. **FX preset names:** done, see "FX presets: mapped and in the app".
+   3. **FX parameter editing:** done, see "FX settings: mapped and in the app".
 2. **Small desk checks still open:**
    - **MMC transport vs Qu-Drive:** done, it doesn't control it (see the MMC section). Open: does MMC reach a DAW over USB. Qu-Pad's Qu-Drive commands are captured (see the Qu-Drive section).
    - **Output delay 0–170 ms:** done (2026-12-21). On Mix 1 and Main LR raw 0x7F shows 170.0 ms in Qu-Pad.

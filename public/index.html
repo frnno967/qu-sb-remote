@@ -201,6 +201,8 @@
   .pk { display: flex; flex-direction: column; align-items: center; width: 70px; gap: 2px; }
   .pk .knob { width: 46px; height: 46px; }
   .pk .pl { font-size: 10px; color: var(--dim); }
+  #procBody .pk .pl { white-space: nowrap; }
+  .fxhead { font-weight: 700; margin-bottom: 8px; } .fxhead span { color: var(--dim); font-weight: 400; margin-left: 8px; }
   .pk .pv { font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .ro .knob, .ro.knob { cursor: not-allowed; }
   .ptg { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--dim); font-weight: 700; font-size: 11px; cursor: pointer; }
@@ -434,7 +436,17 @@ function onMsg(m) {
   } else if (m.t === 'links') { links = new Set(m.links); linkMode = m.linkMode || 'app'; render();
   } else if (m.t === 'drive') { drive = m.v; drawDrive();
   } else if (m.t === 'fx') {
-    const was = fx.map(f => f.type).join(); fx = m.v;
+    const was = fx.map(f => f.type).join(), old = fx, f0 = fxUnit(procCh); fx = m.v;
+    fx.forEach((f, n) => {
+      const o = old[n]; if (!o || o.type !== f.type) return;
+      for (const id in f.v) {
+        const key = `${n + 0x08}:fx:${id}`;
+        if (touched.has(key)) f.v[id] = o.v[id];     // being dragged here
+        else if (o.v[id] !== f.v[id]) (pui[key] || []).forEach(fn => fn());
+      }
+    });
+    const f1 = fxUnit(procCh);
+    if (procCh != null && ((f0 || {}).type !== (f1 || {}).type || (procTab === 'fx' && f0 && f0.name !== f1.name))) renderProc();
     if (was !== fx.map(f => f.type).join()) scheduleRender(); else fx.forEach((_, n) => refresh('fx:' + n));
   } else if (m.t === 'duck') {
     const had = !!duck[procCh], old = duck; duck = m.v;
@@ -896,10 +908,12 @@ const pui = {};                       // key -> [redraw fn] for the open process
 let procCh = null, procTab = null;
 const GEQ_ID = 0x70;
 const pdef = (sec, name, band) => PROC.params.find(d => d.sec === sec && d.name === name && (band == null || d.band === band));
-const procSections = (c) => PROC.sections.filter(x => x.kinds.includes(c.kind) && (x.id !== 'duck' || duck[c.ch]));
+const procSections = (c) => PROC.sections.filter(x => x.kinds.includes(c.kind) && (x.id !== 'duck' || duck[c.ch]) && (x.id !== 'fx' || fxDefs(c.ch).length));
+const fxUnit = (ch) => fx[ch - 0x08];         // FX return channel -> its FX unit
+const fxDefs = (ch) => fxUnit(ch) ? PROC.params.filter(d => d.sec === 'fx' && d.type === fxUnit(ch).type) : [];
 const canWrite = (d) => !!d && (PROC.unlocked || d.verified);
-const praw = (ch, d, vx) => d.sec === 'duck' ? (duck[ch] || {})[d.id] ?? 0 : d.id === GEQ_ID ? (state[ch].geq || {})[vx] ?? 64 : (state[ch].p || {})[d.id] ?? 0;
-const pk = (ch, d, vx) => d.sec === 'duck' ? `${ch}:dk:${d.id}` : d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}`;
+const praw = (ch, d, vx) => d.sec === 'fx' ? ((fxUnit(ch) || {}).v || {})[d.id] ?? 0 : d.sec === 'duck' ? (duck[ch] || {})[d.id] ?? 0 : d.id === GEQ_ID ? (state[ch].geq || {})[vx] ?? 64 : (state[ch].p || {})[d.id] ?? 0;
+const pk = (ch, d, vx) => d.sec === 'fx' ? `${ch}:fx:${d.id}` : d.sec === 'duck' ? `${ch}:dk:${d.id}` : d.id === GEQ_ID ? `${ch}:geq:${vx}` : `${ch}:p:${d.id}`;
 function sectionOn(ch, sec) { const d = pdef(sec, 'In'); return !!d && praw(ch, d) === 1 && (sec !== 'duck' || praw(ch, pdef(sec, 'Slot')) === 1); }
 function preg(key, fn) { (pui[key] = pui[key] || []).push(fn); }
 
@@ -933,6 +947,7 @@ function pfmt(d, v) {
   if (d.scale === 'enum') return d.options[enumIdx(d, v)] ?? 'Type ' + v;
   if (d.scale === 'steps') return d.labels[stepIdx(d, v)] + (d.unit ? ' ' + d.unit : '');
   const x = pval(d, v);
+  if (d.dec != null) return (d.dec ? x.toFixed(d.dec) : Math.floor(x + 1e-6)) + (d.unit ? ' ' + d.unit : '');   // as Qu-Pad shows them
   if (d.unit === 'Hz') return x >= 1000 ? (x / 1000).toFixed(x >= 10000 ? 1 : 2) + ' kHz' : x.toFixed(0) + ' Hz';
   if (d.unit === 'ms') return x >= 1000 ? (x / 1000).toFixed(2) + ' s' : x > 0 && x < 1 ? (x * 1000).toFixed(0) + ' µs' : x.toFixed(x < 10 ? 1 : 0) + ' ms';
   if (d.unit === 'oct') return x.toFixed(2) + ' oct';
@@ -944,6 +959,14 @@ function pfmt(d, v) {
 function psend(ch, d, v, vx) {
   if (!canWrite(d)) return;
   v = Math.max(0, Math.min(d.top || 127, Math.round(v)));
+  if (d.sec === 'fx') {
+    const f = fxUnit(ch); if (!f || f.type !== d.type) return;
+    f.v[d.id] = v;
+    const key = pk(ch, d);
+    (pui[key] || []).forEach(fn => fn());
+    throttled(key, () => send({ t: 'fxset', n: ch - 0x08, id: d.id, v }));
+    return;
+  }
   if (d.sec === 'duck') {
     if (!duck[ch]) return;
     duck[ch][d.id] = v;
@@ -1096,7 +1119,7 @@ function renderProc() {
     tabs.appendChild(t);
   }
   const body = $('#procBody'); body.innerHTML = '';
-  ({ hpf: secHpf, gate: secGate, duck: secDuck, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
+  ({ fx: secFx, hpf: secHpf, gate: secGate, duck: secDuck, peq: secPeq, comp: secComp, delay: secDelay, geq: secGeq })[procTab](c, body);
 }
 
 // --- generic controls ---
@@ -1364,6 +1387,27 @@ function secDuck(c, body) {
     group('Triggered by', src, gang));
   body.appendChild(el('div', 'prow')).append(group(null, k('Threshold'), k('Depth'), k('Attack'), k('Hold'), k('Release')));
   body.append(hint);
+}
+// Settings of the effect loaded in an FX unit: buttons first, then knobs, then the ones Qu-Pad keeps on its Expert page
+function secFx(c, body) {
+  const ch = c.ch, f = fxUnit(ch), defs = fxDefs(ch);
+  const make = (d) => {
+    const w = d.scale === 'bool' ? ptoggle(ch, d, d.name) : d.scale === 'enum' ? pseg(ch, d)
+      : pknob(ch, d, d.name, { step: d.top / 160, wheel: d.dec === 0 && d.top <= 640 ? 16 : d.top / 127 });
+    w.dataset.fx = d.id; return w;
+  };
+  body.appendChild(el('div', 'fxhead', `FX ${ch - 0x07}: ${f.name}`)).appendChild(el('span', null, FX_TYPES[f.type] || ''));
+  const main = defs.filter(d => !d.group), btn = (d) => d.scale === 'bool' || d.scale === 'enum';
+  for (const ds of [main.filter(btn), main.filter(d => !btn(d))]) if (ds.length) body.appendChild(el('div', 'prow')).append(group(null, ...ds.map(make)));
+  const pages = [...new Set(defs.map(d => d.group).filter(Boolean))];
+  if (pages.length) body.appendChild(el('div', 'prow')).append(...pages.map(g => group(g, ...defs.filter(d => d.group === g).map(make))));
+  // settings that only apply in one mode: the delay's right time (Link off), the flanger's Speed or Manual
+  const only = (id, by, ok) => {
+    const w = body.querySelector(`[data-fx="${id}"]`), d = defs.find(x => x.id === by); if (!w || !d) return;
+    const draw = () => { w.style.display = ok(praw(ch, d)) ? '' : 'none'; };
+    draw(); preg(pk(ch, d), draw);
+  };
+  only('fx10_7', 'fx10_6', v => !v); only('fx7_2', 'fx7_0', v => v !== 4); only('fx7_12', 'fx7_0', v => v === 4);
 }
 function secPeq(c, body) {
   const ch = c.ch;

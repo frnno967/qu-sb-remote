@@ -8,7 +8,7 @@ import time
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
-from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word, REC_CMD, PLAY_CMD, SELECT_CMD, SEEK_CMD, LOAD_CMD, \
+from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_CONTROLS, fx_word, FX_DELAY, time_word, REC_CMD, PLAY_CMD, SELECT_CMD, SEEK_CMD, LOAD_CMD, \
     DRIVE_FIELDS, TRACKS_AT, TRACKS
 
 N = 0  # MIDI channel 1
@@ -283,7 +283,10 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     duck = [{**duck_defaults, 34: 0, 35: 0, 36: 0, 38: 0} for _ in range(INPUTS)]
     fx = [23, 32, 20, 2]                       # preset in each FX unit: EMT 250, Hall 480, Delay Vocal, ADT Classic
     delay_defaults = {5: time_word(234), 6: 0x8000, 7: time_word(351)}      # only used by delays
-    fx_params = [dict(delay_defaults) for _ in fx]
+    def fx_defaults(preset):                   # the real presets' settings aren't in the app: use the middle
+        mid = {p['slot']: fx_word(p, p['top'] // 2) for p in FX_CONTROLS if p['type'] == FX_PRESETS[preset][1]}
+        return {**mid, **(delay_defaults if FX_PRESETS[preset][1] == FX_DELAY else {})}
+    fx_params = [fx_defaults(p) for p in fx]
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
     # Qu-Drive: recorders, players, and the sample counters sent to identified clients. As on the desk, a
@@ -353,7 +356,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             return
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')
-            if n < 4 and preset < len(FX_PRESETS): fx[n] = preset; fx_params[n] = dict(delay_defaults)
+            if n < 4 and preset < len(FX_PRESETS): fx[n] = preset; fx_params[n] = fx_defaults(preset)
             return
         if m[1] == 0x1A:                       # one FX parameter
             if m[5] < 4 and m[6] < 24: fx_params[m[5]][m[6]] = int.from_bytes(m[7:9], 'little')
@@ -370,8 +373,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             at = FX_AT + n * FX_REC
             d[at - 1] = kind
             d[at:at + len(name)] = name.encode()
-            if kind == FX_DELAY:
-                for i, v in fx_params[n].items(): d[at + FX_PARAMS + 2 * i:at + FX_PARAMS + 2 * i + 2] = v.to_bytes(2, 'little')
+            for i, v in fx_params[n].items(): d[at + FX_PARAMS + 2 * i:at + FX_PARAMS + 2 * i + 2] = v.to_bytes(2, 'little')
         for i in range(INPUTS):
             for off, v in duck[i].items():
                 d[REC * (i + 1) + off:REC * (i + 1) + off + (2 if off in duck_defaults else 1)] = v.to_bytes(2 if off in duck_defaults else 1, 'little')
