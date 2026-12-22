@@ -298,6 +298,11 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     player = {k: {'files': [s * 48000 for s in secs], 'num': 0, 'on': k == 'mt', 'pos': 0, 'since': None}
               for k, secs in (('st', (12, 8)), ('mt', (21, 15)))}
 
+    scenes = {0: b'Soundcheck', 1: b'Main set', 98: b'Test 1'}
+
+    def scene_rec(n):
+        return struct.pack('<HB5x32s', n, n in scenes, scenes.get(n, b''))
+
     def rec_count(r):
         return int((time.monotonic() - r['since']) * 48000) if r['since'] else r['count']
 
@@ -418,7 +423,12 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             while True:
                 head = await reader.readexactly(4)
                 if head[0] == 0xF7:
-                    set_f7(head + await reader.readexactly(5))
+                    m = head + await reader.readexactly(5)
+                    if m[1] == 0x0F:                               # scenes (the desk doesn't answer us)
+                        n = int.from_bytes(m[7:9], 'little')
+                        if m[3] == 0x06: scenes.setdefault(n, b'')
+                        if m[3] == 0x08: scenes.pop(n, None)
+                    else: set_f7(m)
                     continue
                 if head[0] != 0x7F: break
                 ty, payload = head[1], await reader.readexactly(int.from_bytes(head[2:4], 'little'))
@@ -435,6 +445,11 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
                     first = int.from_bytes(payload[2:], 'little')
                     names = [(i, b'QU-MT%03d' % (i + 1) if kind == 'mt' else b'QU-ST%03d.WAV' % (i + 1)) for i in range(len(player[kind]['files']))]
                     writer.write(link_msg(reply, b'\x01\x00' + b''.join(struct.pack('<H14s', i, n) for i, n in names[first:first + payload[1]])))
+                elif ty == 0x04 and payload[:1] == b'\x0f':         # scene list
+                    writer.write(link_msg(0x16, b'\1\0' + b''.join(map(scene_rec, range(100)))))
+                elif ty == 0x17 and len(payload) == 40:            # scene name: an empty scene becomes a stored one
+                    n = int.from_bytes(payload[:2], 'little')
+                    scenes[n] = payload[8:].rstrip(b'\0')
                 elif ty == 0x04 and payload[:1] == b'\x02':
                     writer.write(link_msg(0x06, state_dump()))
                 elif ty == 0x09 and len(payload) >= 3:

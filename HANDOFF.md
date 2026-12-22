@@ -116,6 +116,18 @@ A&H's **Qu MIDI Protocol V1.9+** PDF is the authoritative NRPN reference. It ear
 - **PEQ gain range — RESOLVED ±15 (2026-12-21).** The doc says raw 00–7F = −12…+12 dB, but a desk test settled it: Input 3 HM-band gain written to 0x7F read as **+15.0 dB** in Qu-Pad (restored to 0x40 = 0 dB after). So raw 00–7F = **−15…+15 dB**, 0x40 = 0 dB; the doc's ±12 is simplified. The code's ±15 is correct — no change needed.
 - **VX note:** the doc shows processing *value* messages using VX 07 and only the In/Out switches using VX 00. The app sends VX 00 for all and it works on the desk, so the mixer evidently ignores VX for non-indexed params.
 
+## Scenes: names, storing and clearing (2026-12-22)
+
+From a USB capture of Qu-Pad (`scene_cmd.pcap`), then tested on the desk from the browser panel.
+
+- **List:** request `7F 04 02 00 0F 00`; answer `7F 16`, 01 00, then 100 records of 40 bytes: scene from 0 (LE16), 1 if stored, 5 bytes that were always 0 (maybe the recall filters; we send them back as they were), 32-byte zero-padded name. Qu-Pad allows 14 characters.
+- **Name:** `7F 17 28 00 <record>`. Naming an empty scene marks it as stored even if no mix was stored in it, so always follow with a store.
+- **Store / clear:** `F7 0F 0F <06 | 08> 00 00 00 <scene LE16>`. `0C` picks the "Next" scene shown in Qu-Pad. **Never try other numbers:** Reset Mix Settings is on the same Qu-Pad page and its command is unknown.
+- Qu-Pad gets `7F 16`, 00 00 and the new record after each change. We don't, even after identifying (reason unknown), so the app (`DeskLink.scene`) reads the list again to check. Other clients aren't told either: the app reads the list every 20 s and when the menu or panel is opened.
+- **Store confirmed by a recall (scene 98, 2026-12-22):** stored with Input 16's pan moved, moved it back, recalled over MIDI: the pan and every other mix setting in the state dump came back as stored, and the app followed over MIDI.
+- State dump header bytes 12-43 are the name of the last recalled scene (all FF before the first recall).
+- Recall is still sent over MIDI.
+
 ## Firmware analysis (2026-12-21)
 Full read-only analysis of `QuSBUpdtV1_97_4574.QUU` (unzipped from the firmware zip). It is **unencrypted** but has **no symbols**, so this is strings/tables, not a disassembly. Tools available: `binwalk`, `objdump`, `capstone` (no Ghidra/radare2). The extracted files live **outside the repo** (`/tmp/.../scratchpad/fw/`); nothing from A&H is committed.
 
@@ -180,7 +192,7 @@ Each input's gain box has a small button cycling **Local → dSNAKE → USB** (N
 Probing the desk showed **0x48/0x49 are the whole FX parameter array** (14-bit coarse/fine per VX 0–23), and **0x47 = FX type** (values 21/11/53/48 on the 4 units). The doc's "delay tap = VX 05 (L), 07 (R), link = 06" only applies **when the FX is a delay**; for a reverb those VX are other params, so a blind TAP would corrupt it. We have NOT mapped which 0x47 values are delays, so tap tempo is unsafe to ship. The conversion is known: FX time is logarithmic, 14-bit = round(8753 + 2030·log2(ms/100)), clamped 0–16383 (5 ms→0, 100 ms→8753, 1.36 s→16383); send 0x49 (LSB=val&0x7F) then 0x48 (MSB=val>>7) at VX 05 (and 07). **Still blocked (2026-12-21):** we can't reliably tell which FX are delays, because the firmware→name map is wrong (see the FX preset revert). Worse, a desk read of FX1 (`0x47`=21, "SMR Verb" — a reverb) showed its 0x48/0x49 array has **no VX 06/07 at all** and VX 05 = 17.5 ms, so the doc's "VX 05 = Left tap, 07 = Right tap, 06 = link" does **not** hold for that preset — the tap VX is engine-dependent. To ship tap tempo: on a known delay FX, read the whole 0x48/0x49 array, match each VX's ms to what Qu-Pad shows for Delay Left/Right, and identify the tap VX empirically (and whether the engine even exposes a Right tap). The 228014-table approach to "which FX is a delay" is unreliable — determine the engine from Qu-Pad or the Qu-Pad protocol.
 
 - **Ducker:** confirmed **not in the MIDI protocol** — it appears only as a meter ("Ducker Gain Reduction"), never as an NRPN parameter. Look for it in the Qu-Pad protocol.
-- **Only in the Qu-Pad protocol (TCP 51326):** the ducker and FX settings (both in the app), and probably routing and patching, and scene names and storing.
+- **Only in the Qu-Pad protocol (TCP 51326):** the ducker and FX settings (both in the app), scene names, storing and clearing (in the app), and probably routing and patching.
 
 ## RTA spectrum overlay on the Main LR EQ — added (2026-12-21)
 A live **31-band (⅓-octave) spectrum** draws behind the PEQ curve on the **Main LR** EQ screen, like the X32's EQ window. **Verified end-to-end on the desk.**
@@ -330,7 +342,7 @@ Until then, use screen mirroring with the user working Qu-Pad. Sending unknown I
 ## Next steps
 The ducker, FX presets and settings, tap tempo and Qu-Drive recording and playback are all in the app and tested on the desk.
 1. **Qu-Drive checks that need the user:** format the faster drive in the mixer and check that a stereo recording loads; record with no drive and with a full one; start a recording from Qu-Pad and see if the app follows.
-2. **Possible features:** USB outputs 19-32 (same command as the track sources); scene names and storing (not investigated).
+2. **Possible features:** USB outputs 19-32 (same command as the track sources).
 3. **Small open points:** does MMC reach a DAW over USB; the scale of the flanger's Manual knob; Expert pages 2-5 on the Hall, EMT and Room reverbs.
 
 **Safety, as before:**

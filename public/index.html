@@ -53,6 +53,18 @@
   .drow b { min-width: 90px; }
   .drow .dst { flex: 1; min-width: 150px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .drow .dst.on { color: #ff5b5b; font-weight: 700; }
+  #sceneNum { width: 120px; padding: 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); }
+  #scenes .dlg { width: min(560px, 100%); }
+  .scbody { display: flex; gap: 14px; padding: 14px; min-height: 0; }
+  #sceneList { flex: 1; height: min(420px, 60vh); overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+  #sceneList button { display: block; width: 100%; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); text-align: left; white-space: pre; cursor: pointer; }
+  #sceneList button.none { color: var(--dim); }
+  #sceneList button.on { background: var(--accent); color: #000; }
+  .scedit { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+  .scedit label { display: flex; flex-direction: column; gap: 4px; color: var(--dim); }
+  #scName { padding: 8px; font-size: 16px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); }
+  #scClear { margin-top: 10px; color: var(--mute); }
+  #scNote { color: var(--dim); }
   #drive .dlg { width: min(900px, 100%); overflow-y: auto; }
   .dplay { flex-basis: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--dim); }
   .dplay input { flex: 1; min-width: 120px; accent-color: var(--accent); }
@@ -179,7 +191,7 @@
   .rtog.pp.on { background: #6aa0ff; border-color: #6aa0ff; }
   .strip.unassigned .fader { opacity: .38; }
 
-  #proc, #assign, #drive { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  #proc, #assign, #drive, #scenes { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
   .adlg { width: min(720px, 100%); max-height: 86vh; }
   .agrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; padding: 12px 14px; overflow: auto; }
   .actog { padding: 9px 4px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel2); color: var(--dim); cursor: pointer; font-size: 11px; font-weight: 600; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -254,8 +266,9 @@
     <button class="btn" id="mixerBtn" title="Find or change mixer">Find mixer…</button>
     <div class="field">
       <span style="color:var(--dim)">Scene</span>
-      <input id="sceneNum" class="num" type="number" min="1" max="100" value="1">
+      <select id="sceneNum" title="Scene"></select>
       <button class="btn" id="sceneBtn">Recall</button>
+      <button class="btn" id="scenesBtn" title="Store, rename and clear scenes">⋯</button>
     </div>
     <button class="btn" id="driveBtn" title="Record on the USB drive plugged into the mixer (Qu-Drive)">Qu-Drive</button>
     <div class="field" id="transport" title="Sends MIDI Machine Control (MMC), meant for recording software (a DAW) connected to the mixer. It does not control the mixer's own USB recorder (Qu-Drive). One-way: the buttons can't show whether anything is playing or recording.">
@@ -312,6 +325,27 @@
   </div>
 </div>
 
+<div id="scenes" hidden>
+  <div class="dlg adlg">
+    <div class="phead">
+      <h2>Scenes</h2><span class="pk-sub">Saved in the mixer</span>
+      <div class="grow"></div>
+      <button class="x" id="scenesClose" title="Close">✕</button>
+    </div>
+    <div class="scbody">
+      <div id="sceneList"></div>
+      <div class="scedit">
+        <b id="scTitle"></b>
+        <label>Name <input id="scName" maxlength="14" autocomplete="off" spellcheck="false"></label>
+        <button class="btn" id="scStore"></button>
+        <button class="btn" id="scRename">Rename</button>
+        <button class="btn" id="scRecall">Recall</button>
+        <button class="btn" id="scClear">Clear</button>
+        <span id="scNote"></span>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="drive" hidden>
   <div class="dlg adlg">
     <div class="phead">
@@ -410,7 +444,7 @@ const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 function onMsg(m) {
   if (m.t === 'hello') {
     CH = m.channels; BUSES = m.buses; state = m.state; demo = m.demo; ds = m.ds || {}; links = new Set(m.links || []); linkMode = m.linkMode || 'app'; duck = m.duck || {};
-    TRACK_SOURCES = m.trackSources || {}; drive = m.drive || { on: false }; driveNames = m.driveNames || {}; drawDrive();
+    TRACK_SOURCES = m.trackSources || {}; drive = m.drive || { on: false }; driveNames = m.driveNames || {}; drawDrive(); setScenes(m.scenes);
     if (!$('#drive').hidden) send({ t: 'drive', cmd: 'watch' });
     fx = m.fx || []; FX_PRESETS = m.fxPresets || []; FX_TYPES = m.fxTypes || {};
     if (m.proc) PROC = m.proc;
@@ -445,6 +479,7 @@ function onMsg(m) {
     // the solo was changed from elsewhere (desk, Qu-Pad, another browser): leave it alone
     if (rtaWant && rtaAsked != null && was === rtaAsked && rtaCh !== rtaAsked) { rtaWant = false; rtaAsked = null; toast('Spectrum off: the solo was changed elsewhere'); }
     rtaBtns();
+  } else if (m.t === 'scenes') { setScenes(m.v);
   } else if (m.t === 'names') { driveNames = m.v; drawDrive();
   } else if (m.t === 'drive') { drive = m.v; drawDrive();
   } else if (m.t === 'fx') {
@@ -478,7 +513,7 @@ function onMsg(m) {
     // saved mixer can't be reached (moved IP, different network): offer the picker once
     if (!demo && !m.info.connected && m.info.error && !autoOpened) { autoOpened = true; openPicker(true); }
   }
-  else if (m.t === 'scene') { toast('Scene ' + m.n + ' recalled'); }
+  else if (m.t === 'scene') { toast('Scene ' + sceneText(m.n) + ' recalled'); }
 }
 
 function setInfo(i) {
@@ -1688,10 +1723,57 @@ for (const row of driveRows) {
 // ---------- header controls ----------
 $('#connectBtn').onclick = () => { const h = $('#host').value.trim(); if (h) chooseMixer(h); };
 $('#host').onkeydown = (e) => { if (e.key === 'Enter') $('#connectBtn').click(); };
-$('#sceneBtn').onclick = () => {
-  const n = +$('#sceneNum').value;
-  if (n >= 1 && n <= 100 && confirm(`Recall scene ${n}? This changes the whole mix.`)) send({ t: 'scene', n });
+let scenes = { list: null }, sceneSel = 1;
+const sceneName = (n) => (scenes.list || {})[n], sceneUsed = (n) => sceneName(n) != null;
+const sceneText = (n) => sceneName(n) ? `${n} “${sceneName(n)}”` : `${n}`;
+function drawScenes() {
+  const known = !!scenes.list, sel = $('#sceneNum'), used = sceneUsed(sceneSel), busy = !known || scenes.busy, box = $('#sceneList');
+  const key = JSON.stringify(scenes.list);
+  if (sel.dataset.key !== key) {
+    sel.dataset.key = key; sel.innerHTML = ''; box.innerHTML = '';
+    for (let n = 1; n <= 100; n++) {
+      const text = n + (known ? '  ' + (sceneUsed(n) ? sceneName(n) || '(no name)' : '–') : '');
+      sel.add(new Option(text, n));
+      const b = document.createElement('button');
+      b.textContent = text; b.className = sceneUsed(n) ? '' : 'none'; b.onclick = () => pickScene(n);
+      box.append(b);
+    }
+  }
+  sel.value = sceneSel;
+  [...box.children].forEach((b, i) => b.classList.toggle('on', i + 1 === sceneSel));
+  $('#sceneBtn').disabled = $('#scRecall').disabled = known && !used;      // unknown list: MIDI recall still works
+  $('#scStore').disabled = busy; $('#scStore').textContent = used ? 'Store over it…' : 'Store current mix';
+  $('#scRename').disabled = busy || !used || !$('#scName').value.trim() || $('#scName').value.trim() === sceneName(sceneSel);
+  $('#scClear').disabled = busy || !used;
+  $('#scTitle').textContent = 'Scene ' + sceneSel + (known && !used ? ' (empty)' : '');
+  $('#scNote').textContent = scenes.error || (!known ? 'Names and storing need the Qu-Pad connection to the mixer.' : scenes.busy ? 'Working…' : '');
+}
+function pickScene(n) { sceneSel = n; $('#scName').value = sceneName(n) || ''; drawScenes(); }
+function setScenes(v) {
+  const was = sceneName(sceneSel); scenes = v || { list: null };
+  if (sceneName(sceneSel) !== was) $('#scName').value = sceneName(sceneSel) || '';
+  drawScenes();
+}
+const sceneCmd = (cmd, more) => send({ t: 'scenes', cmd, n: sceneSel, ...more });
+$('#sceneNum').onfocus = () => sceneCmd('list');
+$('#sceneNum').onchange = () => pickScene(+$('#sceneNum').value);
+$('#sceneBtn').onclick = $('#scRecall').onclick = () => {
+  if (confirm(`Recall scene ${sceneText(sceneSel)}? This changes the whole mix.`)) send({ t: 'scene', n: sceneSel });
 };
+$('#scStore').onclick = () => {
+  const over = sceneUsed(sceneSel), name = $('#scName').value;
+  if (!over || confirm(`Replace scene ${sceneText(sceneSel)} with the current mix?`)) sceneCmd('store', { name, over });
+};
+$('#scRename').onclick = () => sceneCmd('rename', { name: $('#scName').value });
+$('#scClear').onclick = () => { if (confirm(`Clear scene ${sceneText(sceneSel)}? This can't be undone.`)) sceneCmd('clear'); };
+$('#scName').oninput = drawScenes;
+$('#scenesBtn').onclick = () => {
+  $('#scenes').hidden = false; sceneCmd('list'); pickScene(sceneSel);
+  $('#sceneList').children[sceneSel - 1].scrollIntoView({ block: 'center' });
+};
+$('#scenesClose').onclick = () => { $('#scenes').hidden = true; };
+$('#scenes').onclick = (e) => { if (e.target === $('#scenes')) $('#scenes').hidden = true; };
+drawScenes();
 
 document.querySelectorAll('#transport .tbtn').forEach(b => {
   b.onclick = () => {

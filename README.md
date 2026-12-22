@@ -20,7 +20,7 @@ Run the Python server on a computer. Control the mixer in a browser on that comp
 - **Qu-Drive recording:** start and stop stereo and 18-track multitrack recordings on the USB drive plugged into the mixer, with elapsed time and a level meter for every track. Play them back too: play, pause, seek, and previous/next track.
 - **Finds your mixer automatically.** Pick it from a list.
 - Channel names are read from the mixer. Click a name to rename it (6 characters max).
-- Scene recall (1–100)
+- Scenes (1–100) by name: recall, store the current mix, rename and clear (the **⋯** button next to Recall)
 - Two-way sync: when someone changes something on the desk or in Qu-Pad, the screen updates
 - Any number of phones or tablets can connect to the app at the same time
 

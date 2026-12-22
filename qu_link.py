@@ -31,6 +31,15 @@ Qu-Pad capture against a Qu-SB on firmware 1.97 (not documented by Allen & Heath
                               playback: PLAY_CMD, SELECT_CMD (track index), SEEK_CMD (samples), LOAD_CMD
     7F 04 <1B|19> <count> <first LE16>
                               stereo (1B) or multitrack (19) track names: answered with 7F 22 or 7F 20 (_on_list)
+    7F 04 0F 00               scene list: 7F 16, 01 00, then 100 records of 40 bytes: number from zero (LE16),
+                              1 if stored, 5 unknown bytes, name (up to 14 characters, zero-padded).
+                              Changes made by other clients aren't announced
+    7F 17 <record>            name a scene (an empty one then counts as stored). Qu-Pad gets
+                              7F 16, 00 00 and the new record back; we get no answer, so read the list
+    F7 0F 0F <06|08> 00 00 00 <scene LE16>
+                              store the current mix in a scene (06) or clear it (08); no answer either.
+                              0C picks Qu-Pad's "Next" scene. Other numbers are unknown: DON'T try them, Qu-Pad
+                              has a Reset Mix Settings button on the same page
     F7 15 15 23 00 <track> <source> 00 00
                               source of USB output / multitrack track 0-31 (ids: qu_protocol.TRACK_SOURCES)
     F7 15 15 27 00 <0|1> 00 00 00
@@ -51,6 +60,9 @@ import time
 PORT = 51326
 REC = 192
 INPUTS = 32
+SCENES, SCENE_REC, SCENE_NAME = 100, 40, 14        # scenes, bytes per scene record, longest name
+SCENE_STORE, SCENE_CLEAR = 0x06, 0x08
+SCENES_EVERY = 20   # seconds between reads of the scene list
 STATE_EVERY = 2     # seconds between state requests: ducker changes made elsewhere aren't announced
 
 # Ducker settings, in each input's record of the state dump. Checked against Qu-Pad (Qu-SB, fw 1.97).
@@ -323,14 +335,20 @@ class DeskLink:
     """Keeps a Qu-Pad-style connection open to read and set desk links, the ducker and FX presets.
 
     on_change() is called whenever `pairs` or `connected` changes, on_duck() whenever `duck` does,
-    on_fx() whenever `fx` does, on_drive() whenever `drive` does.
+    on_fx() whenever `fx` does, on_drive() whenever `drive` does, on_scenes() whenever `scenes` does.
     """
 
-    def __init__(self, on_change=lambda: None, on_duck=lambda: None, on_fx=lambda: None, on_drive=lambda: None, on_names=lambda: None):
+    def __init__(self, on_change=lambda: None, on_duck=lambda: None, on_fx=lambda: None, on_drive=lambda: None, on_names=lambda: None,
+                 on_scenes=lambda: None):
         self.on_change = on_change
         self.on_duck = on_duck
         self.on_fx = on_fx
         self.on_names = on_names
+        self.on_scenes = on_scenes
+        self.scenes = {'list': None, 'busy': False, 'error': ''}    # list: {scene from 1: name}, stored ones only
+        self._scene_recs = {}           # scene from 0 -> its 40-byte record
+        self._scene_reads = 0           # whole lists received
+        self._scene_task = None
         self.on_drive = on_drive
         self.drive = {'on': False}      # Qu-Drive: see _show_drive
         self._drive_want = False        # someone has opened the Qu-Drive panel
@@ -506,6 +524,76 @@ class DeskLink:
             self.names = {**self.names, kind: names}
             self.on_names()
 
+    def ask_scenes(self):
+        if self.connected and self._writer: self._writer.write(msg(0x04, b'\x0f\x00'))
+
+    def _on_scenes(self, payload):
+        for at in range(2, len(payload) - SCENE_REC + 1, SCENE_REC):
+            rec = payload[at:at + SCENE_REC]
+            n = rec[0] | rec[1] << 8
+            if n >= SCENES: continue
+            self._scene_recs[n] = rec
+        if payload[:1] == b'\x01': self._scene_reads += 1
+        self._show_scenes()
+
+    def _show_scenes(self, **kw):
+        name = lambda rec: ''.join(c for c in rec[8:].split(b'\0')[0].decode('latin-1') if c.isprintable())
+        stored = {n + 1: name(r) for n, r in sorted(self._scene_recs.items()) if r[2]} if self._scene_recs else None
+        new = {**self.scenes, 'list': stored, **kw}
+        if new != self.scenes:
+            self.scenes = new
+            self.on_scenes()
+
+    def scene(self, what, n, name='', over=False):
+        """'store' the current mix in scene n (1-100), 'rename' it or 'clear' it. Storing over a scene
+        that's in use needs over=True. False if it can't be done now; problems end up in scenes['error']."""
+        if what not in ('store', 'rename', 'clear') or not 1 <= n <= SCENES: return False
+        if not (self.connected and self._writer and self._scene_recs) or self.scenes['busy']: return False
+        name = ''.join(c for c in str(name) if ' ' <= c <= '~').strip()[:SCENE_NAME].strip()
+        self._show_scenes(busy=True, error='')
+        self._scene_task = asyncio.ensure_future(self._scene_do(what, n - 1, name, over))
+        return True
+
+    async def _scene_do(self, what, n, name, over):
+        async def read():
+            seen = self._scene_reads
+            self.ask_scenes()
+            return await self._until(lambda: self._scene_reads > seen, 3)
+
+        async def change(data, done):
+            # the mixer answers Qu-Pad but not us, so read the list to check
+            self._writer.write(data)
+            for _ in range(5):
+                await asyncio.sleep(0.15)
+                if await read() and done(self._scene_recs[n]): return True
+            return False
+
+        async def go():
+            # someone else may have changed the scenes: look again first
+            if not await read(): return "The mixer didn't answer. Nothing was changed."
+            rec = self._scene_recs[n]
+            if what == 'store' and rec[2] and not over: return f'Scene {n + 1} is already in use. Nothing was stored.'
+            if what != 'store' and not rec[2]: return f'Scene {n + 1} is empty.'
+            command = lambda cmd: struct.pack('<BBBBBBBH', 0xF7, 0x0F, 0x0F, cmd, 0, 0, 0, n)
+            if what != 'clear':
+                new = name or ('' if rec[2] else f'Scene {n + 1}')
+                text = new.encode().ljust(SCENE_REC - 8, b'\0')
+                if new and text != rec[8:] and not await change(msg(0x17, rec[:8] + text), lambda r: r[8:] == text):
+                    return "The mixer didn't accept the name." + (' Nothing was stored.' if what == 'store' else '')
+            # storing over a scene leaves nothing to see in the list
+            if what == 'store' and not await change(command(SCENE_STORE), lambda r: r[2]):
+                return "The mixer didn't confirm storing the scene."
+            if what == 'clear' and not await change(command(SCENE_CLEAR), lambda r: not r[2]):
+                return "The mixer didn't confirm clearing the scene."
+            return ''
+
+        self._show_scenes(error=await go(), busy=False)
+
+    def _reset_scenes(self):
+        if self._scene_task: self._scene_task.cancel(); self._scene_task = None
+        self._scene_recs = {}
+        self._show_scenes(busy=False, error='')
+
     def record(self, kind, on):
         """Start or stop a stereo ('st') or multitrack ('mt') recording on the USB drive.
         False if it can't be done now."""
@@ -667,6 +755,7 @@ class DeskLink:
             self._set_duck({})
             self._set_fx([])
             self._reset_drive()
+            self._reset_scenes()
 
     async def _run(self):
         while True:
@@ -707,6 +796,7 @@ class DeskLink:
             while True:
                 tick += 1
                 if tick % STATE_EVERY == 0: request_state()     # also proves the link is alive
+                if tick % SCENES_EVERY == 2: self.ask_scenes()
                 if mixer_udp:
                     udp.sendto(b'\x7f\x25\x00\x00', (peer, mixer_udp))
                 if self._drive_ok:
@@ -753,6 +843,8 @@ class DeskLink:
                         self._set_fx(fx_from_state(payload))
                     if time.monotonic() - self._duck_set > 0.5:     # else it may predate our own change
                         self._set_duck(ducker_from_state(payload))
+                elif ty == 0x16:
+                    self._on_scenes(payload)
                 elif ty in LIST_REPLY and len(payload) >= 2:
                     self._on_list(LIST_REPLY[ty], payload)
                 elif ty == 0x09 and len(payload) >= 3:
