@@ -62,6 +62,7 @@ def _initial_state():
             st[c['ch']]['p'] = {0x54: 0x40, 0x51: 0, 0x18: 1}
         elif c['kind'] != 'mutegroup':
             st[c['ch']]['p'] = {0x51: 0}
+            if 0x64 <= c['ch'] <= 0x6D: st[c['ch']]['p'][0x56] = 0x25     # output balance: centre
             if c['kind'] in ('fxret', 'group'): st[c['ch']]['p'][0x18] = 1
         st[c['ch']]['geq'] = {}
         for sec in PROC_SECTIONS:

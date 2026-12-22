@@ -59,6 +59,7 @@ CH_PARAMS = {
     0x52: 'trim',           # USB-source trim, 00-7F = -24..+24 dB, 40 = 0 dB
     0x54: 'stereo trim',    # ST1-3 trim, same range
     0x51: 'PAFL (solo)',    # 0 off / 1 on, VX 07 (the mixer reports changes, e.g. when another solo cancels it)
+    0x56: 'output balance', # stereo outputs (0x64-0x6D): 0 left, 25 centre, 4A right
     0x18: 'LR assign',      # 0 off / 1 on, VX 07 — whether the source feeds Main L/R
 }
 # ---------- channel processing ----------
@@ -145,7 +146,8 @@ GEQ_BANDS = ['31', '40', '50', '63', '80', '100', '125', '160', '200', '250', '3
 
 # dSNAKE preamp parameters are addressed by socket (VX), kept in ds[id][socket]
 DS_PARAMS = {0x58: 'dSNAKE gain', 0x59: 'dSNAKE pad', 0x5A: 'dSNAKE 48V'}
-WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18, 0x12, 0x57}
+WRITABLE_PARAMS = {0x19, 0x69, 0x52, 0x54, 0x58, 0x59, 0x5A, 0x51, 0x18, 0x12, 0x57, 0x56}
+BALANCE_CHANNELS = range(0x64, 0x6E)
 
 # MIDI Machine Control transport codes (F0 7F 7F 06 TC F7).
 MMC_TC = {'stop': 0x01, 'play': 0x02, 'ff': 0x04, 'rew': 0x05, 'record': 0x06, 'pause': 0x09}
@@ -387,6 +389,9 @@ class QuMixer:
 
     def set_param(self, ch, pid, va, vx):
         if pid not in WRITABLE_PARAMS: return
+        if pid == 0x56:
+            if ch not in BALANCE_CHANNELS: return
+            va = min(va, 0x4A)
         self._nrpn_out(ch, pid, va, vx)
         self._apply_param(ch, pid, va, vx)
 

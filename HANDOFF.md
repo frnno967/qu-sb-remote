@@ -142,7 +142,7 @@ Header **Transport** group (⏮ ▶ ● ■ ⏸ ⏭) sends standard **MIDI Machi
 |---|---|---|
 | 0x47 | FX send 0x00–0x03, VX 00 | Effect type (see the FX presets section); presets are recalled over the Qu-Pad protocol |
 | 0x48/0x49 | FX send 0x00–0x03, VX = param (14-bit) | FX parameter array (coarse/fine). Raw values real; param labels in firmware but not tied to an index/name map |
-| 0x56 | stereo outputs 0x64–0x6D | **Output Balance** (mapped 2026-12-21 on Mix 5-6): 0 = left, 0x25 = centre, 0x4A = right, like pan. Sent with VX 00 when moved, VX 07 in the sync. Not in the app yet. Channel 0x04 also reports 0x56 = 5; meaning unknown |
+| 0x56 | stereo outputs 0x64–0x6D | **Output Balance** (mapped 2026-12-21 on Mix 5-6): 0 = left, 0x25 = centre, 0x4A = right, like pan. Sent with VX 00 when moved, VX 07 in the sync. In the app as a slider on stereo output masters (write tested on the desk on Mix 5-6 with `QuMixer.set_param`, read back over the Qu-Pad connection). Channel 0x04 also reports 0x56 = 5; meaning unknown |
 
 **Resolved by the protocol doc** (were "not mapped"): **0x6B = Insert In/Out**, **0x40 = DCA Group Assign**, **0x5C = Mute Group Assign**, **0x5E = Group Mode** (Group/Mix, send-only), **0x48/0x49 = FX delay tap time** coarse/fine (VX 05 = Left tap, 07 = Right tap; 0x48 + VX 06 = L/R link).
 

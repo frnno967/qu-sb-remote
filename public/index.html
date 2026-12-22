@@ -670,12 +670,19 @@ function strip(c, viaBus, isMaster) {
   const panWrap = document.createElement('div'); panWrap.className = 'pan';
   const panVal = document.createElement('div'); panVal.className = 'panval';
   const canPan = viaBus && viaBus.panVx != null && ['input','stereo','fxret'].includes(c.kind);
-  if (canPan) {
+  // ... or the output balance, on the masters of stereo outputs (Mix 5-6 to Mtx 3-4, including Main LR)
+  const isBal = c.ch >= 0x64 && c.ch <= 0x6D;
+  if (canPan || isBal) {
     const r = document.createElement('input'); r.type = 'range'; r.min = 0; r.max = 0x4A;
-    const pk = `${c.ch}:pan:${viaBus.panVx}`;
-    const draw = () => { const v = s.pan[viaBus.panVx] ?? 0x25; r.value = v; panVal.textContent = v === 0x25 ? 'C' : v < 0x25 ? 'L' + (0x25 - v) : 'R' + (v - 0x25); };
+    const vals = isBal ? s.p : s.pan, sub = isBal ? 0x56 : viaBus.panVx;
+    const pk = `${c.ch}:${isBal ? 'p' : 'pan'}:${sub}`;
+    r.title = isBal ? 'Output balance. Double-click to centre.' : 'Pan. Double-click to centre.';
+    const draw = () => { const v = vals[sub] ?? 0x25; r.value = v; panVal.textContent = v === 0x25 ? 'C' : v < 0x25 ? 'L' + (0x25 - v) : 'R' + (v - 0x25); };
     draw(); reg(pk, draw);
-    r.oninput = () => { s.pan[viaBus.panVx] = +r.value; draw(); throttled(pk, () => send({ t: 'pan', ch: c.ch, vx: viaBus.panVx, v: +r.value })); };
+    r.oninput = () => {
+      vals[sub] = +r.value; draw();
+      throttled(pk, () => send(isBal ? { t: 'param', ch: c.ch, id: 0x56, vx: 0, v: +r.value } : { t: 'pan', ch: c.ch, vx: sub, v: +r.value }));
+    };
     r.onpointerdown = () => touched.add(pk); r.onpointerup = r.onpointercancel = () => setTimeout(() => touched.delete(pk), 300);
     r.ondblclick = () => { r.value = 0x25; r.oninput(); };
     panWrap.appendChild(r);

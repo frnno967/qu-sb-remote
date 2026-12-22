@@ -74,6 +74,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Drag** a fader. **Tap the track** to jump. **Double-tap** to set it to 0 dB. **Scroll wheel** moves 1 step, and **Shift-drag** gives fine control.
 - **Faders** row: *Main LR* sets channel levels. Any other bus makes the faders set sends to it. The strip on the right is always that bus's master.
 - Pan sliders appear only where pan applies: Main LR and the stereo mixes and groups. Double-click a pan slider to centre it.
+- **Output balance:** the master strips of stereo outputs (Main LR, Mix 5-6 to 9-10, groups and matrix) have the same slider for left/right balance.
 - Mutes are always the channel's own mute.
 - **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
   The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.
