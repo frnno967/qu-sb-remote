@@ -2,12 +2,14 @@
 mixer, plus the part of Qu-Pad's protocol (TCP 51326) that qu_link.py uses for desk stereo links."""
 import asyncio
 import random
+import struct
 import time
 
 import math
 
 from qu_protocol import CHANNELS, BUSES, SYSEX_PREFIX, MidiParser, METER_LAYOUT, pack_7in8, PROC_SECTIONS, PROC, GEQ_ID, GEQ_BANDS
-from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word, REC_CMD, TRACKS_AT, TRACKS
+from qu_link import msg as link_msg, REC, INPUTS, DUCK_PARAMS, FX_PRESETS, FX_AT, FX_REC, FX_PARAMS, FX_DELAY, time_word, REC_CMD, PLAY_CMD, SELECT_CMD, SEEK_CMD, LOAD_CMD, \
+    DRIVE_FIELDS, TRACKS_AT, TRACKS
 
 N = 0  # MIDI channel 1
 DEMO_NAMES = ['Kick', 'Snare', 'HiHat', 'Tom 1', 'Tom 2', 'OH L', 'OH R', 'Bass',
@@ -265,7 +267,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
             for t in tasks: t.cancel()
             writer.close()
 
-    # ---- Qu-Pad protocol, desk links, ducker, FX presets and recorders only (see qu_link.py for the message formats) ----
+    # ---- Qu-Pad protocol, desk links, ducker, FX presets and Qu-Drive only (see qu_link.py for the message formats) ----
     link_writers = set()
     last_heartbeat = [time.monotonic()]
 
@@ -284,36 +286,60 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
     fx_params = [dict(delay_defaults) for _ in fx]
     duck_offsets = {p['cmd']: p['off'] for p in DUCK_PARAMS}
 
-    # Qu-Drive's recorders, and the sample counters sent to identified clients. A multitrack track is already
-    # there, so (as on the desk) a multitrack start without arming plays it.
+    # Qu-Drive: recorders, players, and the sample counters sent to identified clients. As on the desk, a
+    # multitrack start without arming plays the selected track, and selecting a missing track is ignored.
     rec = {k: {'armed': False, 'since': None, 'count': 0} for k in ('st', 'mt')}
-    track = {'num': 0, 'len': 21 * 48000, 'play': None}
+    player = {k: {'files': [s * 48000 for s in secs], 'num': 0, 'on': k == 'mt', 'pos': 0, 'since': None}
+              for k, secs in (('st', (12, 8)), ('mt', (21, 15)))}
 
     def rec_count(r):
         return int((time.monotonic() - r['since']) * 48000) if r['since'] else r['count']
 
+    def play_len(p):
+        return p['files'][p['num']] if p['on'] and p['num'] < len(p['files']) else 0
+
+    def play_pos(p):
+        pos = p['pos'] + (int((time.monotonic() - p['since']) * 48000) if p['since'] else 0)
+        if pos >= play_len(p): p.update(pos=0, since=None); pos = 0       # end of the track
+        return pos
+
+    def set_play(kind, v):
+        p = player[kind]
+        pos = play_pos(p)
+        if v == 2: p.update(pos=0, since=None)
+        elif v == 3 and play_len(p): p.update(pos=pos, since=None if p['since'] else time.monotonic())
+
     def set_rec(kind, v):
-        r = rec[kind]
+        r, p = rec[kind], player[kind]
         if v == 4 and not r['since'] and not r['armed']:
             r.update(armed=True, count=0)
-            if kind == 'mt': track['num'] += 1; track['play'] = None
+            p.update(pos=0, since=None)
+            if kind == 'mt': r['was'], p['num'] = p['num'], len(p['files'])
         elif v == 3 and r['armed']:
             r.update(armed=False, since=time.monotonic())
         elif v == 3 and kind == 'mt' and not r['since']:
-            track['play'] = time.monotonic()
+            set_play('mt', 3)
         elif v == 2:
-            if kind == 'mt':
-                track['play'] = None
-                if r['armed']: track['num'] -= 1
-                elif r['since']: track['len'] = rec_count(r)
+            if r['since']: p['files'].append(rec_count(r))
+            elif r['armed'] and kind == 'mt': p['num'] = r['was']
+            elif kind == 'mt': set_play('mt', 2)
             r.update(armed=False, count=rec_count(r), since=None)
+
+    def set_drive(cmd, v):
+        for k in ('st', 'mt'):
+            p = player[k]
+            if cmd == REC_CMD[k]: set_rec(k, v)
+            elif cmd == PLAY_CMD[k]: set_play(k, v)
+            elif cmd == SELECT_CMD[k] and v < len(p['files']): p.update(num=v, pos=0, since=None)
+            elif cmd == SEEK_CMD[k] and v < play_len(p): p.update(pos=v, since=p['since'] and time.monotonic())
+        if cmd == LOAD_CMD: player['st']['on'] = bool(v)
 
     def drive_counters():
         d = bytearray(89)
-        pos = int((time.monotonic() - track['play']) * 48000) if track['play'] else 0
-        for at, v in ((0, track['len']), (4, pos), (16, 0x110F0000 if rec['mt']['since'] else 0), (20, rec_count(rec['mt'])),
-                      (32, track['num']), (53, 0x2AAA8000), (57, rec_count(rec['st'])), (61, 48000)):
-            d[at:at + 4] = v.to_bytes(4, 'little')
+        v = {'mt_max': 0x110F0000 if rec['mt']['since'] else 0, 'st_max': 0x2AAA8000, 'st_rate': 48000, 'st_on': player['st']['on']}
+        for k, p in player.items():
+            v.update({k + '_rec': rec_count(rec[k]), k + '_pos': play_pos(p), k + '_len': play_len(p), k + '_num': p['num']})
+        for k, n in v.items(): struct.pack_into('<' + DRIVE_FIELDS[k][1], d, DRIVE_FIELDS[k][0], n)
         return link_msg(0x27, bytes(d))
 
     async def send_counters(addr):
@@ -323,8 +349,7 @@ async def start_mock_mixer(port=51325, wiggle=True, link_port=0):
 
     def set_f7(m):
         if m[1] == 0x46:
-            kind = {c: k for k, c in REC_CMD.items()}.get(m[3])
-            if kind: set_rec(kind, int.from_bytes(m[5:9], 'little'))
+            set_drive(m[3], int.from_bytes(m[5:9], 'little'))
             return
         if m[1] == 0x11:                       # FX preset recall
             n, preset = m[5], int.from_bytes(m[7:9], 'little')

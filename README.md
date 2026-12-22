@@ -17,7 +17,7 @@ Run the Python server on a computer. Control the mixer in a browser on that comp
 - **Main LR routing:** on the *Main LR* view, each source has a **→ LR** toggle for whether it feeds the main mix.
 - **DCA & Mute Groups:** on the *DCA & Mute Grp* layer, each group master has an **ASSIGN** button that opens a panel for choosing which channels belong to that DCA or mute group.
 - **Input source:** a small button under each input's gain knob switches the source — **Local** preamp, **dSNAKE** stage box, or **USB** — and the gain control follows (preamp gain or digital trim).
-- **Qu-Drive recording:** start and stop stereo and 18-track multitrack recordings on the USB drive plugged into the mixer, with elapsed time and a level meter for every track.
+- **Qu-Drive recording:** start and stop stereo and 18-track multitrack recordings on the USB drive plugged into the mixer, with elapsed time and a level meter for every track. Play them back too: play, pause, seek, and previous/next track.
 - **Finds your mixer automatically.** Pick it from a list.
 - Channel names are read from the mixer. Click a name to rename it (6 characters max).
 - Scene recall (1–100)
@@ -76,7 +76,7 @@ To remove the launcher completely, run `python3 linux_launcher.py --remove`.
 - **Faders** row: *Main LR* sets channel levels. Any other bus makes the faders set sends to it. The strip on the right is always that bus's master.
 - Pan sliders appear only where pan applies: Main LR and the stereo mixes and groups. Double-click a pan slider to centre it.
 - **Output balance:** the master strips of stereo outputs (Main LR, Mix 5-6 to 9-10, groups and matrix) have the same slider for left/right balance.
-- **Qu-Drive:** opens the recorder panel. Starting takes about 3 seconds while the mixer prepares the drive. Recording carries on in the mixer if you close the panel or the app. What each track records is set in Qu-Pad (IOPatch, USB Audio). With its CH/ST/Grp source on Insert Sends, inputs are recorded straight after the preamp, so mutes, faders and EQ don't affect them. Multitrack needs a fast drive: the panel warns you if the drive can't keep up. The **DAW** buttons are separate and don't control this recorder.
+- **Qu-Drive:** opens the recorder panel. Starting takes about 3 seconds while the mixer prepares the drive. Recording carries on in the mixer if you close the panel or the app. What each track records is set in Qu-Pad (IOPatch, USB Audio). With its CH/ST/Grp source on Insert Sends, inputs are recorded straight after the preamp, so mutes, faders and EQ don't affect them. Stereo playback comes out on ST 3, and multitrack on the channels whose source is USB. Tracks are shown by number, not name. Format the drive in the mixer first, or it may refuse to play stereo recordings. Multitrack needs a fast drive: the panel warns you if the drive can't keep up. The **DAW** buttons are separate and don't control this recorder.
 - Mutes are always the channel's own mute.
 - **Gain:** drag the knob up or down. Scroll gives 1 step, and Shift-drag gives fine control. On a trim control, double-click sets 0 dB.
   The light next to the knob shows the input signal: green is good, yellow is hot, and red is close to clipping.

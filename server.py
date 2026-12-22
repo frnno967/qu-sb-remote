@@ -222,6 +222,7 @@ def on_client_message(m):
     elif t == 'drive':          # open the Qu-Drive panel, or start/stop a recording
         if m.get('cmd') == 'watch': desk.watch_drive()
         elif m.get('cmd') in ('record', 'stop'): desk.record(m.get('kind'), m['cmd'] == 'record')
+        elif m.get('cmd') == 'play': desk.play(m.get('kind'), m.get('what'), float(m.get('v', 0)))
     elif t == 'link':
         # link an input pair (odd channel + the next one): on the desk itself when the Qu-Pad-port
         # connection is up (the mixer then reports back), otherwise only in this app

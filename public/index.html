@@ -54,6 +54,9 @@
   .drow .dst { flex: 1; min-width: 150px; color: var(--dim); font-variant-numeric: tabular-nums; }
   .drow .dst.on { color: #ff5b5b; font-weight: 700; }
   #drive .dlg { width: min(900px, 100%); overflow-y: auto; }
+  .dplay { flex-basis: 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-variant-numeric: tabular-nums; color: var(--dim); }
+  .dplay input { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  .dplay .dtrk { min-width: 64px; margin-left: 6px; }
   .drec { color: #ff5b5b; }
   .dvm { flex-basis: 100%; display: flex; gap: 4px; }
   .dvt { flex: 1 1 0; min-width: 0; max-width: 44px; text-align: center; font-size: 10px; color: var(--dim); }
@@ -312,10 +315,14 @@
     </div>
     <div class="drow" data-kind="st"><b>Stereo</b><span class="dst"></span>
       <button class="btn drec">● Record</button><button class="btn dstop">■ Stop</button>
-      <div class="dvm"></div></div>
+      <div class="dvm"></div>
+      <div class="dplay"><button class="btn tbtn dprev" title="Previous track">⏮</button><button class="btn tbtn dtog" title="Play / pause">▶</button><button class="btn tbtn dpstop" title="Stop playback">■</button><button class="btn tbtn dnext" title="Next track">⏭</button>
+        <span class="dtrk"></span><input type="range" min="0" step="1"><span class="dpos"></span><span class="pk-sub">Plays on ST 3</span></div></div>
     <div class="drow" data-kind="mt"><b>Multitrack</b><span class="dst"></span>
       <button class="btn drec">● Record</button><button class="btn dstop">■ Stop</button>
-      <div class="dvm"></div></div>
+      <div class="dvm"></div>
+      <div class="dplay"><button class="btn tbtn dprev" title="Previous track">⏮</button><button class="btn tbtn dtog" title="Play / pause">▶</button><button class="btn tbtn dpstop" title="Stop playback">■</button><button class="btn tbtn dnext" title="Next track">⏭</button>
+        <span class="dtrk"></span><input type="range" min="0" step="1"><span class="dpos"></span><span class="pk-sub">Plays on the channels whose source is USB</span></div></div>
     <div class="pnote" id="dvNote" style="margin-bottom:14px" hidden></div>
   </div>
 </div>
@@ -1492,7 +1499,7 @@ function drawDrive() {
   const run = [d.st, d.mt].find(busy);
   $('#driveBtn').classList.toggle('on', !!run);
   $('#driveBtn').textContent = run ? '● ' + hms(run.secs) : 'Qu-Drive';
-  const free = d.on && !d.playing && d.st.phase === 'idle' && d.mt.phase === 'idle';
+  const free = d.on && !d.busy && d.st.phase === 'idle' && d.mt.phase === 'idle';
   for (const row of driveRows) {
     const r = d[row.dataset.kind], el = row.querySelector('.dst');
     el.textContent = !d.on ? (d.error ? 'Not available' : 'Connecting…')
@@ -1500,12 +1507,25 @@ function drawDrive() {
       : r.phase === 'starting' ? 'Starting…' : 'Ready';
     el.classList.toggle('on', !!busy(r));
     row.querySelector('.drec').disabled = !free;
+    drawPlayer(row, r, d.on && d.st.phase === 'idle' && d.mt.phase === 'idle', d.on && d[row.dataset.kind === 'st' ? 'mt' : 'st'].playing);
     row.querySelector('.dstop').disabled = !(d.on && (r.phase === 'recording' || r.phase === 'starting'));
   }
   const slow = d.on && d.errors && busy(d.mt) ? `The USB drive isn't keeping up (errors: ${d.errors}). The recording may have gaps. Use a faster drive.` : '';
-  const note = d.error || slow || (d.playing && !run ? 'A track is playing. Stop it before recording.' : '');
+  const note = d.error || slow || (d.busy && !run ? 'Stop playback before recording.' : '');
   $('#dvNote').hidden = !note; $('#dvNote').textContent = note;
   if (d.on && !$('#drive').hidden) buildDriveMeters();
+}
+function drawPlayer(row, r, ok, otherPlaying) {
+  const q = (s) => row.querySelector('.dplay ' + s), slide = q('input'), has = ok && r.len > 0;
+  q('.dtrk').textContent = ok && r.wait ? 'Wait…' : has ? 'Track ' + (r.num + 1) : ok ? 'No track' : '';
+  q('.dtog').textContent = r && r.playing ? '⏸' : '▶';
+  q('.dtog').disabled = !ok || r.wait || otherPlaying || (!has && row.dataset.kind === 'mt');     // stereo: Play loads the player first
+  q('.dpstop').disabled = !has;        // always there: a slow drive starts late
+  q('.dprev').disabled = !(has && !r.wait && r.num > 0); q('.dnext').disabled = !has || r.wait;
+  slide.disabled = !has;
+  if (has) slide.max = Math.floor(r.len);
+  if (!slide.dataset.drag) slide.value = has ? r.pos : 0;
+  q('.dpos').textContent = has ? `${hms(+slide.value)} / ${hms(Math.round(r.len))}` : '';
 }
 // what each multitrack track records: the mixer's own patch
 let TRACK_SOURCES = {};
@@ -1536,6 +1556,13 @@ for (const row of driveRows) {
   const kind = row.dataset.kind;
   row.querySelector('.drec').onclick = () => send({ t: 'drive', cmd: 'record', kind });
   row.querySelector('.dstop').onclick = () => send({ t: 'drive', cmd: 'stop', kind });
+  const play = (what, v) => send({ t: 'drive', cmd: 'play', kind, what, v }), slide = row.querySelector('.dplay input');
+  row.querySelector('.dtog').onclick = () => play('toggle');
+  row.querySelector('.dpstop').onclick = () => play('stop');
+  row.querySelector('.dprev').onclick = () => play('select', drive[kind].num - 1);
+  row.querySelector('.dnext').onclick = () => play('select', drive[kind].num + 1);
+  slide.oninput = () => { slide.dataset.drag = 1; drawDrive(); };
+  slide.onchange = () => { play('seek', Math.min(+slide.value, Math.ceil(drive[kind].len) - 1)); setTimeout(() => { delete slide.dataset.drag; }, 400); };
 }
 
 // ---------- header controls ----------
